@@ -1,0 +1,36 @@
+# herdr-web: one command, `docker compose up -d` (builds the image the first time).
+#
+# Everything that must survive is in ./data, mounted as the container's home (/data):
+#   .local/state/herdr-core, .config/herdr-core  herdr-core: its machines and state
+#   .ssh                                          ssh key (id_rsa from ./ssh, copied on every start) + known hosts
+#   .config/herdr-web                             herdr-web settings (space colors)
+# Delete the image or the container any time: rebuild and it is all still there.
+#
+# Login: the user and the password hash are in ./.env (Settings > Password hash makes a new line).
+#
+# Machines are added from the web page (Add machine): it shows this server's ssh public
+# key to authorize on each machine first. Your agents keep running on each machine even
+# while this container is down; their spaces and tabs live on the machines themselves.
+name: herdr-web
+services:
+  herdr-web:
+    build:
+      context: .
+      args:
+        HC_VERSION: ${HC_VERSION:-}
+    image: herdr-web:local
+    container_name: herdr-web
+    init: true
+    restart: unless-stopped
+    env_file: .env          # login: HERDR_WEB_USER, HERDR_WEB_PASSWORD_HASH
+    ports:
+      - "${HERDR_WEB_BIND:-0.0.0.0}:${HERDR_WEB_PORT:-8080}:8080"
+    volumes:
+      - ./data:/data
+      - ./ssh:/keys:ro        # optional: your own id_rsa + id_rsa.pub (copied into /data/.ssh by the entrypoint)
+    stop_grace_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
