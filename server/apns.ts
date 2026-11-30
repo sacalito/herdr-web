@@ -1,0 +1,215 @@
+// Native push for the phone app: "Needs you" / "Done" reach a phone whose app is closed.
+// The phone writes its push token into the `sacherd-push` document on this server's own herdr-core
+// ({devices: {<token>: {platform, name, updatedAt}}}); push.ts's agent watcher calls pushNative() on every
+// Needs you / Done, and this sends to every iOS device in it over APNs (HTTP/2, token auth: ES256 JWT).
+// Off unless .env has HERDR_WEB_APNS_KEY_FILE, _KEY_ID, _TEAM_ID and _TOPIC (README.md, Native push).
+// Android (FCM): TODO, see sendAndroid().
+//
+// Test from a shell: bun server/apns.ts --test <device token>
+import { createHash, createPrivateKey, type KeyObject, sign } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { type ClientHttp2Session, connect } from "node:http2";
+import type { HcConnection } from "./hc/connection.ts";
+
+export const PUSH_DOC = "sacherd-push";
+/** Same as Web Push's TTL: an alert older than this is stale news. */
+const TTL = 3600;
+/** Apple refuses a token older than 1 h and asks not to make one more often than every 20 min. */
+const JWT_MS = 50 * 60_000;
+const REQUEST_MS = 15_000;
+
+type Config = { key: KeyObject; keyId: string; teamId: string; topic: string; host: string };
+
+function readConfig(): Config | null {
+  const e = process.env;
+  const want = ["HERDR_WEB_APNS_KEY_FILE", "HERDR_WEB_APNS_KEY_ID", "HERDR_WEB_APNS_TEAM_ID", "HERDR_WEB_APNS_TOPIC"];
+  const missing = want.filter((k) => !e[k]);
+  if (missing.length === want.length) return null;
+  if (missing.length) {
+    console.error(`apns: off, missing ${missing.join(", ")}`);
+    return null;
+  }
+  try {
+    return {
+      key: createPrivateKey(readFileSync(e.HERDR_WEB_APNS_KEY_FILE!, "utf8")),
+      keyId: e.HERDR_WEB_APNS_KEY_ID!,
+      teamId: e.HERDR_WEB_APNS_TEAM_ID!,
+      topic: e.HERDR_WEB_APNS_TOPIC!,
+      host: e.HERDR_WEB_APNS_ENV === "sandbox" ? "https://api.sandbox.push.apple.com" : "https://api.push.apple.com",
+    };
+  } catch (err: any) {
+    console.error(`apns: off, key file: ${err.message}`);
+    return null;
+  }
+}
+
+const config = readConfig();
+export const nativeOn = () => !!config;
+
+const b64url = (b: Buffer | string) => Buffer.from(b).toString("base64url");
+
+/** ES256 JWT for APNs token auth: header {alg, kid}, claims {iss: team id, iat}. */
+export function makeJwt(key: KeyObject, keyId: string, teamId: string, now = Date.now()): string {
+  const head = b64url(JSON.stringify({ alg: "ES256", kid: keyId }));
+  const claims = b64url(JSON.stringify({ iss: teamId, iat: Math.floor(now / 1000) }));
+  const sig = sign("sha256", Buffer.from(`${head}.${claims}`), { key, dsaEncoding: "ieee-p1363" });
+  return `${head}.${claims}.${b64url(sig)}`;
+}
+
+let jwt: { token: string; at: number } | null = null;
+function bearer(c: Config) {
+  if (!jwt || Date.now() - jwt.at > JWT_MS) jwt = { token: makeJwt(c.key, c.keyId, c.teamId), at: Date.now() };
+  return jwt.token;
+}
+
+// One HTTP/2 connection, kept open (Apple's advice), made again when it closes or fails.
+let session: ClientHttp2Session | null = null;
+function h2(c: Config) {
+  if (session && !session.closed && !session.destroyed) return session;
+  const s = connect(c.host);
+  s.on("error", (e) => console.error(`apns: ${e.message}`));
+  s.on("close", () => session === s && (session = null));
+  s.on("goaway", () => session === s && (session = null));
+  session = s;
+  return s;
+}
+
+/** Ends the HTTP/2 connection (the CLI, so the process can exit). */
+export const closeApns = () => session?.close();
+
+export type NativeAlert = { title: string; body: string; kind: "blocked" | "done" | "test"; address?: string };
+export type ApnsResult = { status: number; reason?: string };
+
+/** The app's notification categories (herdr-app targets/notifications.ts). */
+const CATEGORY = { blocked: "agentPrompt", done: "agentDone" } as const;
+
+/** The APNs body. Custom data goes under `body`: that is what expo-notifications hands the app as `data`. */
+export function apnsPayload(a: NativeAlert) {
+  return {
+    aps: {
+      alert: { title: a.title, body: a.body },
+      sound: "default",
+      ...(a.kind !== "test" ? { category: CATEGORY[a.kind] } : {}),
+      ...(a.address ? { "thread-id": a.address } : {}),
+    },
+    body: { kind: a.kind, ...(a.address ? { address: a.address } : {}) },
+  };
+}
+
+/** apns-collapse-id is at most 64 bytes. */
+const collapseId = (address: string) => (Buffer.byteLength(address) <= 64 ? address : createHash("sha256").update(address).digest("hex").slice(0, 64));
+
+/** One push to one iOS device token. */
+export function sendApns(token: string, a: NativeAlert, c: Config | null = config): Promise<ApnsResult> {
+  if (!c) return Promise.resolve({ status: 0, reason: "APNs is not configured" });
+  if (!/^[0-9a-fA-F]{16,200}$/.test(token)) return Promise.resolve({ status: 400, reason: "BadDeviceToken" });
+  return new Promise((resolve) => {
+    let req: ReturnType<ClientHttp2Session["request"]>;
+    try {
+      req = h2(c).request({
+        ":method": "POST",
+        ":path": `/3/device/${token}`,
+        authorization: `bearer ${bearer(c)}`,
+        "apns-topic": c.topic,
+        "apns-push-type": "alert",
+        "apns-priority": "10",
+        "apns-expiration": String(Math.floor(Date.now() / 1000) + TTL),
+        ...(a.address ? { "apns-collapse-id": collapseId(a.address) } : {}),
+        "content-type": "application/json",
+      });
+    } catch (e: any) {
+      return resolve({ status: 0, reason: e.message });
+    }
+    let status = 0;
+    let text = "";
+    const timer = setTimeout(() => req.close(), REQUEST_MS);
+    req.setEncoding("utf8");
+    req.on("response", (h) => (status = Number(h[":status"])));
+    req.on("data", (d: string) => (text += d));
+    req.on("error", (e) => {
+      clearTimeout(timer);
+      resolve({ status: 0, reason: e.message });
+    });
+    req.on("close", () => {
+      clearTimeout(timer);
+      let reason: string | undefined;
+      try {
+        reason = text ? JSON.parse(text).reason : undefined;
+      } catch {
+        reason = text.slice(0, 200);
+      }
+      resolve({ status, ...(reason || !status ? { reason: reason ?? "no answer" } : {}) });
+    });
+    req.end(JSON.stringify(apnsPayload(a)));
+  });
+}
+
+/** Android (FCM): TODO. The devices are in the same document (platform "android"); send them here once the
+ *  Firebase project exists (FCM HTTP v1, service-account key file in env like the APNs one). */
+async function sendAndroid(_token: string, _a: NativeAlert): Promise<ApnsResult> {
+  return { status: 0, reason: "android push not built" };
+}
+
+type Device = { platform?: string; name?: string; updatedAt?: number };
+
+async function readDevices(hc: HcConnection, doc: string): Promise<Record<string, Device>> {
+  const got = await hc.call<{ value: { devices?: Record<string, Device> } | null }>("doc.get", { name: doc });
+  const d = got.value?.devices;
+  return d && typeof d === "object" ? d : {};
+}
+
+/** Takes tokens Apple says are dead out of the document: compare-and-set, unknown fields kept. */
+async function removeDevices(hc: HcConnection, tokens: string[], doc: string) {
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const got = await hc.call<{ value: any; version: number }>("doc.get", { name: doc });
+    const value = got.value && typeof got.value === "object" && !Array.isArray(got.value) ? { ...got.value } : {};
+    const devices = value.devices && typeof value.devices === "object" ? { ...value.devices } : {};
+    const there = tokens.filter((t) => t in devices);
+    if (!there.length) return;
+    for (const t of there) delete devices[t];
+    value.devices = devices;
+    try {
+      await hc.call("doc.set", { name: doc, value, version: got.version });
+      return;
+    } catch (e) {
+      const now = await hc.call<{ version: number }>("doc.get", { name: doc }).catch(() => null);
+      if (!now || now.version === got.version) throw e;
+    }
+  }
+}
+
+/** Sends to every phone in the push document. Returns one line per device (for the test endpoint). */
+export async function pushNative(hc: HcConnection, a: NativeAlert, doc = PUSH_DOC) {
+  if (!config) return [];
+  const devices = await readDevices(hc, doc);
+  const results = await Promise.all(
+    Object.entries(devices).map(async ([token, d]) => {
+      const r = d?.platform === "ios" ? await sendApns(token, a) : d?.platform === "android" ? await sendAndroid(token, a) : { status: 0, reason: "unknown platform" };
+      return { token, name: d?.name ?? "", platform: d?.platform ?? "", ...r };
+    }),
+  );
+  const dead = results.filter((r) => r.platform === "ios" && ((r.status === 400 && r.reason === "BadDeviceToken") || r.status === 410)).map((r) => r.token);
+  for (const r of results) {
+    if (r.status !== 200 && r.platform === "ios") console.error(`apns ${r.name || r.token.slice(0, 8)}: ${r.status} ${r.reason ?? ""}${dead.includes(r.token) ? " (removed)" : ""}`);
+  }
+  if (dead.length) await removeDevices(hc, dead, doc).catch((e) => console.error(`apns: removing dead tokens: ${e.message}`));
+  return results.map(({ token, ...r }) => ({ ...r, token: token.slice(0, 8) + "…", removed: dead.includes(token) }));
+}
+
+// CLI: bun server/apns.ts --test <device token>  (same .env as the server)
+if (import.meta.main) {
+  const i = process.argv.indexOf("--test");
+  const token = i > 0 ? process.argv[i + 1] : undefined;
+  if (!token) {
+    console.error("usage: bun server/apns.ts --test <device token>");
+    process.exit(2);
+  }
+  if (!config) {
+    console.error("APNs is off: set HERDR_WEB_APNS_KEY_FILE, _KEY_ID, _TEAM_ID, _TOPIC (and _ENV=sandbox for a development build)");
+    process.exit(2);
+  }
+  const r = await sendApns(token, { title: "herdr-web", body: "Test notification: native push works.", kind: "test" });
+  console.log(`${config.host}: ${r.status}${r.reason ? ` ${r.reason}` : ""}`);
+  closeApns();
+  process.exit(r.status === 200 ? 0 : 1);
+}

@@ -71,15 +71,16 @@ export async function push(p: Payload, only?: string) {
 }
 
 /** Watches the world: an agent that changes to Needs you or Done is pushed, unless an open herdr-web tab is
- *  looking at its pane right now (`looking`). The first world is the starting point, not news. */
-export function watchAgents(looking: (address: string) => boolean) {
+ *  looking at its pane right now (`looking`). The first world is the starting point, not news.
+ *  `native` (server/apns.ts, phones): gets every one of them, looked at or not (a phone has no looking signal). */
+export function watchAgents(looking: (address: string) => boolean, native?: (p: Payload, a: Agent) => void) {
   let last: Map<string, Status> | null = null;
   const sent = new Set<string>();
   return (world: World) => {
     if (!world.connected) return;
     const before = last;
     last = new Map(world.agents.map((a) => [a.address, a.status]));
-    if (!before || !store.subs.length) return;
+    if (!before || (!store.subs.length && !native)) return;
     for (const a of world.agents) {
       const was = before.get(a.address);
       if (!was || was === a.status || (a.status !== "blocked" && a.status !== "done")) continue;
@@ -87,8 +88,9 @@ export function watchAgents(looking: (address: string) => boolean) {
       if (sent.has(key)) continue;
       sent.add(key);
       if (sent.size > 500) sent.delete(sent.values().next().value!);
-      if (looking(a.address)) continue;
-      push(payload(a));
+      const p = payload(a);
+      native?.(p, a);
+      if (store.subs.length && !looking(a.address)) push(p);
     }
   };
 }

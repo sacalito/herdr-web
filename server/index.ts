@@ -13,6 +13,7 @@ import { paneSwap, spaceMove, spaceNew, spaceRename, tabClose, tabMove, tabNew, 
 import { appendAt, makeDir, putFile, putInDir, putInFolder, safeRel } from "./upload.ts";
 import { NAME, hashLine, login, logout, protector, signedIn } from "./auth.ts";
 import { publicKey, push, subscribe, unsubscribe, watchAgents } from "./push.ts";
+import { nativeOn, pushNative } from "./apns.ts";
 
 const HOST = process.env.HERDR_WEB_HOST ?? "0.0.0.0";
 const PORT = Number(process.env.HERDR_WEB_PORT ?? 8080);
@@ -90,6 +91,20 @@ const server = Bun.serve({
         if (!endpoint) return Response.json({ error: "no subscription" }, { status: 400 });
         const n = await push({ title: NAME, body: "Test notification: notifications work in this browser.", tag: "herdr-web:test" }, endpoint);
         return n ? Response.json({ ok: true }) : Response.json({ error: "this browser is not subscribed" }, { status: 404 });
+      },
+    },
+    // Native push (server/apns.ts): a test to every phone in the push document; one line per phone back
+    "/api/push/test-native": {
+      POST: async () => {
+        if (!nativeOn()) return Response.json({ error: "native push is off (HERDR_WEB_APNS_* in .env)" }, { status: 400 });
+        const hc = herdr.connection;
+        if (!hc) return Response.json({ error: "herdr-core is not connected" }, { status: 503 });
+        try {
+          const devices = await pushNative(hc, { title: NAME, body: "Test notification: native push works.", kind: "test" });
+          return Response.json({ ok: devices.some((d) => d.status === 200), devices });
+        } catch (e: any) {
+          return Response.json({ error: e.message }, { status: 500 });
+        }
       },
     },
     // /api/load?m=server-1 (no m = this computer): CPU, memory and disk in percent
@@ -473,7 +488,15 @@ const server = Bun.serve({
 
 // Only real changes go out (the slow refresh timer mostly finds none).
 let last = "";
-const pushAlerts = watchAgents((address) => [...worldSockets].some((ws) => ws.data.looking === address));
+const pushAlerts = watchAgents(
+  (address) => [...worldSockets].some((ws) => ws.data.looking === address),
+  nativeOn()
+    ? (p, a) => {
+        const hc = herdr.connection;
+        if (hc) pushNative(hc, { title: p.title, body: p.body, kind: a.status === "blocked" ? "blocked" : "done", address: a.address }).catch((e) => console.error(`apns: ${e.message}`));
+      }
+    : undefined,
+);
 herdr.onChange((world) => {
   pushAlerts(world);
   const msg = JSON.stringify({ type: "world", world });
