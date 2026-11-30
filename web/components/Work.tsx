@@ -84,25 +84,29 @@ function NewTab({ space, onMade }: { space: Space; onMade: (tab: string) => void
 }
 
 /** A tab's splits: rows lay children side by side, columns stack them, sized by weight. */
-export function PaneTree({ node, world, focused, onFocus }: { node: LayoutNode; world: World; focused?: string; onFocus: (id: string) => void }) {
+export function PaneTree({ node, world, focused, onFocus, swap }: { node: LayoutNode; world: World; focused?: string; onFocus: (id: string) => void; swap?: boolean }) {
+  // drag-to-swap only when the tab has another pane to swap with
+  swap ??= countPanes(node) > 1;
   if (node.terminal) {
     const pane = paneById(world, node.terminal);
     return (
       <div className="split-cell" style={{ flexGrow: node.weight }}>
-        {pane ? <PaneView pane={pane} paneId={node.id} focused={pane.id === focused} onFocus={() => onFocus(pane.id)} /> : <div className="pane missing">Terminal {node.terminal} is gone.</div>}
+        {pane ? <PaneView pane={pane} paneId={node.id} focused={pane.id === focused} onFocus={() => onFocus(pane.id)} swap={swap} /> : <div className="pane missing">Terminal {node.terminal} is gone.</div>}
       </div>
     );
   }
   return (
     <div className={`split ${node.type === "column" ? "col" : "row"}`} style={{ flexGrow: node.weight }}>
-      {node.children?.map((c) => <PaneTree key={c.id} node={c} world={world} focused={focused} onFocus={onFocus} />)}
+      {node.children?.map((c) => <PaneTree key={c.id} node={c} world={world} focused={focused} onFocus={onFocus} swap={swap} />)}
     </div>
   );
 }
 
+const countPanes = (n: LayoutNode): number => (n.terminal ? 1 : (n.children ?? []).reduce((a, c) => a + countPanes(c), 0));
+
 const PANE_DRAG = "application/x-herdr-pane";
 
-function PaneView({ pane, paneId, focused, onFocus }: { pane: Pane; paneId: string; focused: boolean; onFocus: () => void }) {
+function PaneView({ pane, paneId, focused, onFocus, swap }: { pane: Pane; paneId: string; focused: boolean; onFocus: () => void; swap: boolean }) {
   const [drag, setDrag] = useState(0);
   const [swapOver, setSwapOver] = useState(false);
   const [pathOver, setPathOver] = useState(false);
@@ -200,10 +204,11 @@ function PaneView({ pane, paneId, focused, onFocus }: { pane: Pane; paneId: stri
       }}
     >
       <div
-        className="pane-head"
-        draggable
-        title="Drag onto another pane to swap them"
+        className={`pane-head${swap ? " swap" : ""}`}
+        draggable={swap}
+        title={swap ? "Drag onto another pane to swap them" : undefined}
         onDragStart={(e) => {
+          if (!swap) return e.preventDefault();
           e.dataTransfer.setData(PANE_DRAG, paneId);
           e.dataTransfer.effectAllowed = "move";
         }}

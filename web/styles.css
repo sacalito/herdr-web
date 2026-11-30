@@ -202,7 +202,7 @@ body.resizing-row .term { pointer-events: none; }
 .drop-bar { position: absolute; top: 3px; bottom: 3px; width: 2px; background: var(--accent); }
 .drop-bar.left { left: -2px; }
 .drop-bar.right { right: -2px; }
-.pane-head { cursor: grab; }
+.pane-head.swap { cursor: grab; }
 .pane.swap-target { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
 
 /* Settings menu */
