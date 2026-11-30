@@ -1,7 +1,8 @@
-// bun test server/apns.test.ts — the APNs JWT and payload, with a throwaway key (no network, no real key).
+// bun test server — the APNs JWT and payload, the FCM grant JWT and message, with a throwaway key (no network, no real key).
 import { expect, test } from "bun:test";
 import { createPublicKey, generateKeyPairSync, verify } from "node:crypto";
 import { apnsPayload, makeJwt } from "./apns.ts";
+import { fcmMessage, grantJwt } from "./fcm.ts";
 
 test("JWT: ES256 header, iss/iat claims, signature verifies with the public key", () => {
   const { privateKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
@@ -23,4 +24,27 @@ test("payload: the app's categories, thread-id and data under body", () => {
   });
   expect(apnsPayload({ title: "t", body: "b", kind: "done", address: "t1" }).aps.category).toBe("agentDone");
   expect("category" in apnsPayload({ title: "t", body: "b", kind: "test" }).aps).toBe(false);
+});
+
+test("FCM: RS256 grant JWT verifies; data-only message with the app's keys", () => {
+  const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const jwt = grantJwt(privateKey, "sa@example.iam.gserviceaccount.com", "https://oauth2.googleapis.com/token", 1_800_000_000_000);
+  const [h, c, s] = jwt.split(".");
+  expect(JSON.parse(Buffer.from(h!, "base64url").toString())).toEqual({ alg: "RS256", typ: "JWT" });
+  expect(JSON.parse(Buffer.from(c!, "base64url").toString())).toEqual({
+    iss: "sa@example.iam.gserviceaccount.com",
+    scope: "https://www.googleapis.com/auth/firebase.messaging",
+    aud: "https://oauth2.googleapis.com/token",
+    iat: 1_800_000_000,
+    exp: 1_800_003_600,
+  });
+  expect(verify("sha256", Buffer.from(`${h}.${c}`), createPublicKey(privateKey), Buffer.from(s!, "base64url"))).toBe(true);
+
+  const m = fcmMessage("tok", { title: "t", body: "b", kind: "blocked", address: "server-1/t7" }).message;
+  expect(m).toEqual({
+    token: "tok",
+    data: { title: "t", message: "b", channelId: "agents", categoryId: "agentPrompt", threadIdentifier: "server-1/t7", body: '{"kind":"blocked","address":"server-1/t7"}' },
+    android: { priority: "HIGH", ttl: "3600s", collapse_key: "server-1/t7" },
+  });
+  expect("notification" in m).toBe(false);
 });

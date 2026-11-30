@@ -116,13 +116,17 @@ pin it with `HC_VERSION=0.1.21 docker compose build`.
 | `HERDR_WEB_APNS_KEY_ID`, `HERDR_WEB_APNS_TEAM_ID` | off | that key's id and your Apple team id |
 | `HERDR_WEB_APNS_TOPIC` | off | the iOS app's bundle id |
 | `HERDR_WEB_APNS_ENV` | `production` | `sandbox` for a development build of the app (TestFlight and App Store = `production`) |
+| `HERDR_WEB_FCM_SERVICE_ACCOUNT_FILE` | off | native Android push (below): the Firebase service account's JSON key inside the container, e.g. `/keys/fcm.json` |
 
 **Native push (phone app)**: a phone app connected to this hub writes its push token into the hub core's
-`sacherd-push` document; herdr-web sends it Needs you / Done over APNs, also when the app is closed and even
-while a browser tab shows that pane. Put the key in `ssh/apns.p8` (mounted read-only at `/keys`, gitignored),
-set the four `HERDR_WEB_APNS_*` above in `.env`, `docker compose up -d`. Test: `POST /api/push/test-native` while signed in
-(answers one line per phone), or `docker compose exec herdr-web bun server/apns.ts --test <device token>`. Apple's "dead token" answers (400 BadDeviceToken, 410) take that phone
-off the list. Android (FCM): not built yet.
+`sacherd-push` document; herdr-web sends it Needs you / Done (iPhone: APNs, Android: FCM), also when the app is
+closed and even while a browser tab shows that pane. iPhone: put the key in `ssh/apns.p8` (mounted read-only at
+`/keys`, gitignored) and set the four `HERDR_WEB_APNS_*` in `.env`. Android: put the Firebase service account key
+(Project settings > Service accounts > Generate new private key; FCM API enabled) in `ssh/fcm.json` and set
+`HERDR_WEB_FCM_SERVICE_ACCOUNT_FILE=/keys/fcm.json`. Then `docker compose up -d`. Each platform works on its own.
+Test: `POST /api/push/test-native` while signed in (one line per phone), or `docker compose exec herdr-web bun
+server/apns.ts --test <ios token>` / `bun server/fcm.ts --test <android token>`. "Dead token" answers (APNs 400
+BadDeviceToken or 410, FCM UNREGISTERED or an invalid token) take that phone off the list.
 
 Logs: `docker compose logs -f`. Health: `curl http://<server>:8080/api/health`.
 
