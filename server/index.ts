@@ -226,6 +226,28 @@ const server = Bun.serve({
         }
       },
     },
+    // Rename a machine (hc machine.rename, this core's name for it): body {name, to}. Ids and addresses carry
+    // the name (`<name>/...`), so the sidebar order and space colors move to the new name too.
+    "/api/machine-rename": {
+      POST: async (req) => {
+        const hc = herdr.connection;
+        if (!hc) return Response.json({ error: "herdr-core not connected" }, { status: 503 });
+        const { name, to: raw } = (await req.json().catch(() => ({}))) as { name?: string; to?: string };
+        const to = (raw ?? "").trim();
+        if (!name || !to) return Response.json({ error: "no name" }, { status: 400 });
+        if (to === name) return Response.json({ ok: true });
+        try {
+          await hc.call("machine.rename", { machine: name, new_name: to });
+        } catch (e: any) {
+          return Response.json({ error: e.message }, { status: 500 });
+        }
+        const st = readSettings();
+        const colors = Object.fromEntries(Object.entries(st.spaceColors ?? {}).map(([k, v]) => [k.startsWith(`${name}/`) ? `${to}/${k.slice(name.length + 1)}` : k, v]));
+        writeSettings({ ...st, spaceColors: colors, ...(st.machineOrder ? { machineOrder: st.machineOrder.map((n) => (n === name ? to : n)) } : {}) });
+        herdr.refreshNow();
+        return Response.json({ ok: true });
+      },
+    },
     // Machine order in the sidebar (drag a machine row): body {order: [names]}, saved in settings.json
     "/api/machine-order": {
       POST: async (req) => {

@@ -88,6 +88,15 @@ export function useSelection(world: World) {
     selectTab: (spaceId: string, tabId: string) => setSel((s) => ({ ...s, space: spaceId, tabs: { ...s.tabs, [spaceId]: tabId } })),
     focusPane: (spaceId: string, tabId: string, paneId: string) =>
       setSel((s) => ({ space: spaceId, tabs: { ...s.tabs, [spaceId]: tabId }, pane: paneId })),
+    /** A machine got a new name: its ids (`<name>/...`) follow, so this browser keeps what it showed. */
+    renameMachine: (from: string, to: string) => {
+      const fix = (id: string | null) => (id?.startsWith(`${from}/`) ? `${to}/${id.slice(from.length + 1)}` : id);
+      setSel((s) => ({
+        space: fix(s.space),
+        tabs: Object.fromEntries(Object.entries(s.tabs).map(([k, v]) => [fix(k)!, fix(v)!])),
+        pane: fix(s.pane),
+      }));
+    },
   };
 }
 

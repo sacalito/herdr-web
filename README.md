@@ -32,7 +32,7 @@ same live terminals and the same spaces and tabs.
   Shift+Tab, Ctrl and arrows.
 - **Status bar**: machine, branch, agent count, CPU / memory / disk of the machine.
 - **Themes**: the Herdr app's own (graphite, ink, moss, paper, atom-one-dark) or System.
-- **Machines**: Add machine (over ssh, installs herdr-core there if missing), right-click a machine to remove it.
+- **Machines**: Add machine (over ssh, installs herdr-core there if missing), double-click a machine to rename it, right-click to remove it.
 
 - **Login**: one user and password (hash in `.env`), 30 days per browser; meant to sit behind Cloudflare Access too.
 

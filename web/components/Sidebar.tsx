@@ -134,6 +134,19 @@ async function renameLocal(name: string) {
   }
 }
 
+/** A remote machine's name (hc machine.rename; only this server's name for it). */
+async function renameMachine(sel: Sel, name: string, to: string) {
+  if (!to) return;
+  try {
+    const r = await fetch("/api/machine-rename", { method: "POST", body: JSON.stringify({ name, to }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) return toast(`Rename ${name}: ${j.error ?? `HTTP ${r.status}`}`);
+    sel.renameMachine(name, to);
+  } catch (e: any) {
+    toast(`Rename ${name}: ${e.message}`);
+  }
+}
+
 /** A new space with a shell, on a machine (null = this computer); shown here, the Herdr app's view stays. */
 async function newSpace(sel: Sel, machine: string | null) {
   const made = await herdrDo("space.new", { machine: machine ?? "", focus: false });
@@ -193,7 +206,7 @@ function SpacesList({ world, sel }: { world: World; sel: Sel }) {
                 {mtarget && <div className={`drop-line ${mfrom < mindex ? "below" : "above"}`} />}
                 {m.name ? <Server size={13} /> : <Monitor size={13} />}
                 {m.name ? (
-                  <span className="flex1 truncate">{m.name}</span>
+                  <Editable className="flex1 truncate" value={m.name} onSave={(to) => renameMachine(sel, m.name!, to)} />
                 ) : (
                   <Editable className="flex1 truncate" value={m.label ?? "This computer"} onSave={renameLocal} />
                 )}
