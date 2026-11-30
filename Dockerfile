@@ -2,9 +2,9 @@
 # persistent is in /data (the container's home), a mounted folder. See docker-compose.yml.
 FROM oven/bun:1.4.5
 
-# ssh: herdr-core reaches every machine over ssh. curl: installer + healthcheck.
+# ssh: herdr-core reaches every machine over ssh. curl: installer + healthcheck. zip + python3: folder download (server/files.ts) on this computer.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends openssh-client ca-certificates curl \
+ && apt-get install -y --no-install-recommends openssh-client ca-certificates curl zip python3-minimal \
  && rm -rf /var/lib/apt/lists/*
 
 # ssh reads the account's home from /etc/passwd (/root), not $HOME: point it at /data/.ssh,
