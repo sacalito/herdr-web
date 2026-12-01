@@ -10,6 +10,18 @@ agents running on each machine. It looks and behaves like the Herdr desktop app 
 colors, icons and sounds), and both can be used at the same time on the same machines: they show the
 same live terminals and the same spaces and tabs.
 
+## Works with Sac Herd
+
+herdr-web and [Sac Herd](https://github.com/sacalito/herdr-app), the native iOS and Android app, are built to
+work together on one hub:
+
+- The app connects to herdr-web's herdr-core over SSH (`docker exec -i herdr-web herdr-core connect`) and shows
+  the same machines, spaces, tabs and live terminals.
+- herdr-web sends the app's push notifications (Needs you / Done, APNs + FCM): see **Native push** below.
+- Same look: the app reuses herdr-web's themes, icons and code.
+
+Each one also works alone.
+
 ## What it does
 
 - **Spaces by machine** in the sidebar; **agents** grouped Needs you / Done / Working / Idle, with how long ago.
