@@ -70,17 +70,33 @@ export async function push(p: Payload, only?: string) {
   return subs.length - gone.length;
 }
 
+/** What the phones get (server/apns.ts): every Needs you / Done, and a silent clear when it is over. */
+export type Native = { alert: (p: Payload, a: Agent) => void; clear: (address: string) => void };
+
 /** Watches the world: an agent that changes to Needs you or Done is pushed, unless an open herdr-web tab is
  *  looking at its pane right now (`looking`). The first world is the starting point, not news.
- *  `native` (server/apns.ts, phones): gets every one of them, looked at or not (a phone has no looking signal). */
-export function watchAgents(looking: (address: string) => boolean, native?: (p: Payload, a: Agent) => void) {
+ *  `native` (phones): gets every one of them, looked at or not (a phone has no looking signal). An agent whose
+ *  phone alert is still up gets one `clear` when it leaves Needs you / Done (answered here, in the Herdr app or
+ *  the phone, /clear, a Done looked at in the Herdr app), when an open herdr-web tab looks at it, or when it is gone. */
+export function watchAgents(looking: (address: string) => boolean, native?: Native) {
   let last: Map<string, Status> | null = null;
   const sent = new Set<string>();
+  /** agents with a phone alert up, by address: the status it was sent for */
+  const onPhone = new Map<string, Status>();
   return (world: World) => {
     if (!world.connected) return;
     const before = last;
     last = new Map(world.agents.map((a) => [a.address, a.status]));
     if (!before || (!store.subs.length && !native)) return;
+    for (const [address, status] of onPhone) {
+      const now = last.get(address);
+      if (now === status && !looking(address)) continue;
+      onPhone.delete(address);
+      // Needs you -> Done (or back): its new alert below replaces this one (same collapse id); a clear sent
+      // with it could land after it and take the new one away
+      if ((now === "blocked" || now === "done") && !looking(address)) continue;
+      native?.clear(address);
+    }
     for (const a of world.agents) {
       const was = before.get(a.address);
       if (!was || was === a.status || (a.status !== "blocked" && a.status !== "done")) continue;
@@ -89,7 +105,10 @@ export function watchAgents(looking: (address: string) => boolean, native?: (p: 
       sent.add(key);
       if (sent.size > 500) sent.delete(sent.values().next().value!);
       const p = payload(a);
-      native?.(p, a);
+      if (native) {
+        native.alert(p, a);
+        onPhone.set(a.address, a.status);
+      }
       if (store.subs.length && !looking(a.address)) push(p);
     }
   };

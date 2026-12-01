@@ -75,12 +75,15 @@ async function accessToken(c: Config): Promise<string> {
 
 /** The FCM v1 message: data only, values all strings. */
 export function fcmMessage(token: string, a: NativeAlert) {
+  // clear: no title / message = expo-notifications shows nothing and only runs the app's background task
+  if (a.kind === "clear")
+    return { message: { token, data: { body: JSON.stringify(pushData(a)) }, android: { priority: "NORMAL", ttl: TTL, ...(a.address ? { collapse_key: a.address.slice(0, 100) } : {}) } } };
   const data: Record<string, string> = {
     title: a.title,
     message: a.body,
     channelId: CHANNEL,
     body: JSON.stringify(pushData(a)),
-    ...(a.kind !== "test" ? { categoryId: CATEGORY[a.kind] } : {}),
+    ...(a.kind === "blocked" || a.kind === "done" ? { categoryId: CATEGORY[a.kind] } : {}),
     ...(a.address ? { threadIdentifier: a.address } : {}),
   };
   return {

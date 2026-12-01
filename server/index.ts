@@ -491,9 +491,15 @@ let last = "";
 const pushAlerts = watchAgents(
   (address) => [...worldSockets].some((ws) => ws.data.looking === address),
   nativeOn()
-    ? (p, a) => {
-        const hc = herdr.connection;
-        if (hc) pushNative(hc, { title: p.title, body: p.body, kind: a.status === "blocked" ? "blocked" : "done", address: a.address }).catch((e) => console.error(`apns: ${e.message}`));
+    ? {
+        alert: (p, a) => {
+          const hc = herdr.connection;
+          if (hc) pushNative(hc, { title: p.title, body: p.body, kind: a.status === "blocked" ? "blocked" : "done", address: a.address }).catch((e) => console.error(`apns: ${e.message}`));
+        },
+        clear: (address) => {
+          const hc = herdr.connection;
+          if (hc) pushNative(hc, { title: "", body: "", kind: "clear", address }).catch((e) => console.error(`apns: ${e.message}`));
+        },
       }
     : undefined,
 );

@@ -81,7 +81,9 @@ export const closeApns = () => session?.close();
 export type NativeAlert = {
   title: string;
   body: string;
-  kind: "blocked" | "done" | "test";
+  /** clear = a silent push: the agent left Needs you / Done (answered, /clear, looked at elsewhere), so the phone
+   *  takes that agent's notifications away (herdr-app src/ui/push-clear.ts). No title or body. */
+  kind: "blocked" | "done" | "test" | "clear";
   address?: string;
   /** this hub's herdr-core id (hello `core.id`): the app acts only on the host whose core it is */
   hub?: string;
@@ -108,12 +110,14 @@ export function pushData(a: NativeAlert) {
 }
 
 /** The APNs body. Custom data goes under `body`: that is what expo-notifications hands the app as `data`. */
-export function apnsPayload(a: NativeAlert) {
+export function apnsPayload(a: NativeAlert): { aps: Record<string, unknown>; body: ReturnType<typeof pushData> } {
+  // background push: wakes the app (if iOS allows: a few an hour, never after a swipe-away), shows nothing
+  if (a.kind === "clear") return { aps: { "content-available": 1 }, body: pushData(a) };
   return {
     aps: {
       alert: { title: a.title, body: a.body },
       sound: "default",
-      ...(a.kind !== "test" ? { category: CATEGORY[a.kind] } : {}),
+      ...(a.kind === "blocked" || a.kind === "done" ? { category: CATEGORY[a.kind] } : {}),
       ...(a.address ? { "thread-id": a.address } : {}),
     },
     body: pushData(a),
@@ -135,9 +139,11 @@ export function sendApns(token: string, a: NativeAlert, c: Config | null = confi
         ":path": `/3/device/${token}`,
         authorization: `bearer ${bearer(c)}`,
         "apns-topic": c.topic,
-        "apns-push-type": "alert",
-        "apns-priority": "10",
+        // Apple: a background push must be priority 5
+        "apns-push-type": a.kind === "clear" ? "background" : "alert",
+        "apns-priority": a.kind === "clear" ? "5" : "10",
         "apns-expiration": String(Math.floor(Date.now() / 1000) + TTL),
+        // same collapse id for the clear: a phone that was offline gets only the latest (the clear, not the stale alert)
         ...(a.address ? { "apns-collapse-id": collapseId(a.address) } : {}),
         "content-type": "application/json",
       });
@@ -206,7 +212,7 @@ export async function withHub(hc: Pick<HcConnection, "ready" | "call">, a: Nativ
   try {
     out.hub ??= (await hc.ready).core?.id || undefined;
   } catch {}
-  if (a.address && a.kind !== "test" && (out.turn === undefined || out.since === undefined)) {
+  if (a.address && (a.kind === "blocked" || a.kind === "done") && (out.turn === undefined || out.since === undefined)) {
     try {
       const t = (await hc.call<{ terminals: Listed[] }>("terminal.list", {})).terminals?.find((x) => x.address === a.address);
       if (typeof t?.turn === "number") out.turn ??= t.turn;
