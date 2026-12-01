@@ -78,12 +78,34 @@ function h2(c: Config) {
 /** Ends the HTTP/2 connection (the CLI, so the process can exit). */
 export const closeApns = () => session?.close();
 
-export type NativeAlert = { title: string; body: string; kind: "blocked" | "done" | "test"; address?: string };
+export type NativeAlert = {
+  title: string;
+  body: string;
+  kind: "blocked" | "done" | "test";
+  address?: string;
+  /** this hub's herdr-core id (hello `core.id`): the app acts only on the host whose core it is */
+  hub?: string;
+  /** the terminal's `turn` (terminal.list) when this was sent: the app's buttons act only while it is the same */
+  turn?: number;
+  /** the terminal's `status_ms` when this was sent (the same Needs you, not a later one in the same turn) */
+  since?: number;
+};
 /** gone = the push service says this token is dead: it is taken off the push document. */
 export type NativeResult = { status: number; reason?: string; gone?: boolean };
 
 /** The app's notification categories (herdr-app targets/notifications.ts). */
 const CATEGORY = { blocked: "agentPrompt", done: "agentDone" } as const;
+
+/** The app's data (APNs `body`, FCM `body` JSON). hub/turn/since are extra: an older app ignores them. */
+export function pushData(a: NativeAlert) {
+  return {
+    kind: a.kind,
+    ...(a.address ? { address: a.address } : {}),
+    ...(a.hub ? { hub: a.hub } : {}),
+    ...(typeof a.turn === "number" ? { turn: a.turn } : {}),
+    ...(typeof a.since === "number" ? { since: a.since } : {}),
+  };
+}
 
 /** The APNs body. Custom data goes under `body`: that is what expo-notifications hands the app as `data`. */
 export function apnsPayload(a: NativeAlert) {
@@ -94,7 +116,7 @@ export function apnsPayload(a: NativeAlert) {
       ...(a.kind !== "test" ? { category: CATEGORY[a.kind] } : {}),
       ...(a.address ? { "thread-id": a.address } : {}),
     },
-    body: { kind: a.kind, ...(a.address ? { address: a.address } : {}) },
+    body: pushData(a),
   };
 }
 
@@ -175,10 +197,31 @@ async function removeDevices(hc: HcConnection, tokens: string[], doc: string) {
   }
 }
 
+type Listed = { address: string; turn?: number; status_ms?: number | null };
+
+/** Adds what ties a push to one question on one hub: this core's id and the terminal's turn + status time, read
+ *  now (terminal.list). Anything it cannot read is left out: the app's buttons then only open the agent. */
+export async function withHub(hc: Pick<HcConnection, "ready" | "call">, a: NativeAlert): Promise<NativeAlert> {
+  const out = { ...a };
+  try {
+    out.hub ??= (await hc.ready).core?.id || undefined;
+  } catch {}
+  if (a.address && a.kind !== "test" && (out.turn === undefined || out.since === undefined)) {
+    try {
+      const t = (await hc.call<{ terminals: Listed[] }>("terminal.list", {})).terminals?.find((x) => x.address === a.address);
+      if (typeof t?.turn === "number") out.turn ??= t.turn;
+      if (typeof t?.status_ms === "number") out.since ??= t.status_ms;
+    } catch {}
+  }
+  return out;
+}
+
 /** Sends to every phone in the push document. Returns one line per device (for the test endpoint). */
-export async function pushNative(hc: HcConnection, a: NativeAlert, doc = PUSH_DOC) {
+export async function pushNative(hc: HcConnection, alert: NativeAlert, doc = PUSH_DOC) {
   if (!nativeOn()) return [];
   const devices = await readDevices(hc, doc);
+  if (!Object.keys(devices).length) return [];
+  const a = await withHub(hc, alert);
   // a platform whose push is not configured is skipped
   const on = (p?: string) => (p === "ios" && !!config) || (p === "android" && fcmOn());
   const results = await Promise.all(

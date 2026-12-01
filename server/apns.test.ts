@@ -1,7 +1,7 @@
 // bun test server — the APNs JWT and payload, the FCM grant JWT and message, with a throwaway key (no network, no real key).
 import { expect, test } from "bun:test";
 import { createPublicKey, generateKeyPairSync, verify } from "node:crypto";
-import { apnsPayload, makeJwt } from "./apns.ts";
+import { apnsPayload, makeJwt, withHub } from "./apns.ts";
 import { fcmMessage, grantJwt } from "./fcm.ts";
 
 test("JWT: ES256 header, iss/iat claims, signature verifies with the public key", () => {
@@ -47,4 +47,23 @@ test("FCM: RS256 grant JWT verifies; data-only message with the app's keys", () 
     android: { priority: "HIGH", ttl: "3600s", collapse_key: "server-1/t7" },
   });
   expect("notification" in m).toBe(false);
+});
+
+test("hub, turn and since ride in the app's data (APNs body, FCM body JSON); left out when unknown", () => {
+  const a = { title: "t", body: "b", kind: "blocked" as const, address: "server-1/t7", hub: "core-1", turn: 4, since: 1_800_000_000_000 };
+  const data = { kind: "blocked" as const, address: "server-1/t7", hub: "core-1", turn: 4, since: 1_800_000_000_000 };
+  expect(apnsPayload(a).body).toEqual(data);
+  expect(JSON.parse(fcmMessage("tok", a).message.data.body!)).toEqual(data);
+  expect(apnsPayload({ title: "t", body: "b", kind: "done", address: "t1", turn: 0 }).body).toEqual({ kind: "done", address: "t1", turn: 0 });
+});
+
+test("withHub: core id from hello, turn + status time from terminal.list; a failed read leaves them out", async () => {
+  const terminals = [{ address: "t1", turn: 9, status_ms: 5 }, { address: "server-1/t7", turn: 3, status_ms: 1234 }];
+  const hc = { ready: Promise.resolve({ version: "0.1.21", core: { id: "core-1", name: "hub" } }), call: async () => ({ terminals }) } as any;
+  expect(await withHub(hc, { title: "t", body: "b", kind: "blocked", address: "server-1/t7" })).toEqual({ title: "t", body: "b", kind: "blocked", address: "server-1/t7", hub: "core-1", turn: 3, since: 1234 });
+  // a terminal that is gone: no turn, so the app only opens it
+  expect(await withHub(hc, { title: "t", body: "b", kind: "done", address: "t99" })).toEqual({ title: "t", body: "b", kind: "done", address: "t99", hub: "core-1" });
+  const broken = { ready: Promise.reject(new Error("closed")), call: async () => Promise.reject(new Error("closed")) } as any;
+  broken.ready.catch(() => {});
+  expect(await withHub(broken, { title: "t", body: "b", kind: "blocked", address: "t1" })).toEqual({ title: "t", body: "b", kind: "blocked", address: "t1" });
 });

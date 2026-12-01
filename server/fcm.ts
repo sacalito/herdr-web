@@ -12,7 +12,7 @@
 // Test from a shell: bun server/fcm.ts --test <device token>
 import { createPrivateKey, type KeyObject, sign } from "node:crypto";
 import { readFileSync } from "node:fs";
-import type { NativeAlert, NativeResult } from "./apns.ts";
+import { type NativeAlert, type NativeResult, pushData } from "./apns.ts";
 
 const SCOPE = "https://www.googleapis.com/auth/firebase.messaging";
 const TTL = "3600s";
@@ -79,7 +79,7 @@ export function fcmMessage(token: string, a: NativeAlert) {
     title: a.title,
     message: a.body,
     channelId: CHANNEL,
-    body: JSON.stringify({ kind: a.kind, ...(a.address ? { address: a.address } : {}) }),
+    body: JSON.stringify(pushData(a)),
     ...(a.kind !== "test" ? { categoryId: CATEGORY[a.kind] } : {}),
     ...(a.address ? { threadIdentifier: a.address } : {}),
   };
