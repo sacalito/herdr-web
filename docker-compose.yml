@@ -2,7 +2,7 @@
 #
 # Everything that must survive is in ./data, mounted as the container's home (/data):
 #   .local/state/herdr-core, .config/herdr-core  herdr-core: its machines and state
-#   .ssh                                          ssh key (id_rsa from ./ssh, copied on every start) + known hosts
+#   .ssh                                          ssh key (id_ed25519 / id_rsa from ./ssh, copied on every start) + known hosts
 #   .config/herdr-web                             herdr-web settings (space colors)
 # Delete the image or the container any time: rebuild and it is all still there.
 #
@@ -27,7 +27,7 @@ services:
       - "${HERDR_WEB_BIND:-0.0.0.0}:${HERDR_WEB_PORT:-8080}:8080"
     volumes:
       - ./data:/data
-      - ./ssh:/keys:ro        # optional: your own id_rsa + id_rsa.pub (copied into /data/.ssh by the entrypoint)
+      - ./ssh:/keys:ro        # optional: your own id_ed25519 (or id_rsa) + .pub (copied into /data/.ssh by the entrypoint)
     stop_grace_period: 20s
     logging:
       driver: json-file

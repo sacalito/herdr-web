@@ -8,8 +8,8 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 
 # ssh reads the account's home from /etc/passwd (/root), not $HOME: point it at /data/.ssh,
-# so the key and known hosts live in the mounted folder. id_rsa = your own key (optional ./ssh, copied
-# in by the entrypoint); id_ed25519 = a key made by Add machine when there is no id_rsa.
+# so the key and known hosts live in the mounted folder. Your own key (optional ./ssh: id_ed25519 and/or
+# id_rsa) is copied in by the entrypoint; with neither, Add machine makes an id_ed25519.
 RUN printf 'Host *\n  IdentityFile /data/.ssh/id_rsa\n  IdentityFile /data/.ssh/id_ed25519\n  UserKnownHostsFile /data/.ssh/known_hosts\n' > /etc/ssh/ssh_config.d/herdr-web.conf
 
 # herdr-core from its official installer (checks the download's sha256). Pin with --build-arg HC_VERSION=0.1.21.

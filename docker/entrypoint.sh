@@ -5,10 +5,12 @@ mkdir -p /data "$XDG_RUNTIME_DIR"
 chmod 700 "$XDG_RUNTIME_DIR"
 mkdir -p -m 700 /data/.ssh
 # Your own ssh key, when present (./ssh, mounted at /keys): ssh wants it 600, a mounted file may not be
-if [ -f /keys/id_rsa ]; then
-  install -m 600 /keys/id_rsa /data/.ssh/id_rsa
-  install -m 644 /keys/id_rsa.pub /data/.ssh/id_rsa.pub
-fi
+for k in id_ed25519 id_rsa; do
+  if [ -f "/keys/$k" ]; then
+    install -m 600 "/keys/$k" "/data/.ssh/$k"
+    install -m 644 "/keys/$k.pub" "/data/.ssh/$k.pub"
+  fi
+done
 herdr-core server start >/dev/null
 echo "herdr-core $(herdr-core --version | cut -d' ' -f2) running; machines: $(herdr-core machine ls --json | tr -d '\n' | head -c 300)"
 exec bun /app/server/index.ts

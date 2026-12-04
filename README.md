@@ -93,7 +93,7 @@ Paste the line it prints into `.env`. Later, to change the password: Settings >
 Password hash in the page, paste the line it gives over the old one in `.env`, then `docker compose up -d`
 (recreates the container with the new value). Every browser signs in again.
 
-**Add your machines.** herdr-web uses an ssh key to reach them: your own `ssh/id_rsa` + `ssh/id_rsa.pub` if you put
+**Add your machines.** herdr-web uses an ssh key to reach them: your own `ssh/id_ed25519` + `ssh/id_ed25519.pub` (or `id_rsa`) if you put
 them there (never committed), else one it makes the first time. Open Add machine (bottom of the sidebar). It shows that public key:
 put it in `~/.ssh/authorized_keys` of the user your agents run as on each machine (`root` on a server,
 your own user on a desktop), then add `user@host`. A new host key is accepted by itself, and herdr-core is
@@ -105,7 +105,7 @@ herdr-core is per user, so another user means an empty machine.
 | `./data/…` | What |
 |---|---|
 | `.local/state/herdr-core`, `.config/herdr-core` | the hub's herdr-core: the machines it added, its state |
-| `.ssh/` | the ssh key (`id_rsa`, copied from `ssh/` on every start when present; without it an `id_ed25519` is made the first time Add machine opens) and known hosts |
+| `.ssh/` | the ssh key (`id_ed25519` / `id_rsa`, copied from `ssh/` on every start when present; without it an `id_ed25519` is made the first time Add machine opens) and known hosts |
 | `.config/herdr-web/settings.json` | space colors, machine order |
 
 Delete the container or the image whenever you like; `docker compose up -d --build` brings it back with
