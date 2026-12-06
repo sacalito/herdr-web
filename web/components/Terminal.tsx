@@ -110,7 +110,23 @@ export function Terminal({ address, focused }: { address: string; focused: boole
       ws.onopen = () => {
         if (document.activeElement === t.textarea) send({ focus: true });
       };
-      ws.onmessage = (e) => t.write(new Uint8Array(e.data as ArrayBuffer), loading ? settle : undefined);
+      ws.onmessage = (e) => {
+        if (typeof e.data === "string") {
+          // the terminal's size now: another viewer (Herdr app, phone, another browser) may be the active one,
+          // and the program draws for its size. Draw at that size too; focusing or typing here takes it back.
+          let m: { size?: [number, number] };
+          try {
+            m = JSON.parse(e.data);
+          } catch {
+            return;
+          }
+          const [c, r] = m.size ?? [0, 0];
+          // after the output already queued (it was drawn at the old size), before what comes next
+          if (c > 0 && r > 0) t.write("", () => (c !== t.cols || r !== t.rows) && t.resize(c, r));
+          return;
+        }
+        t.write(new Uint8Array(e.data as ArrayBuffer), loading ? settle : undefined);
+      };
       ws.onclose = (e) => {
         if (gone) return;
         if (e.reason.startsWith("exit")) {

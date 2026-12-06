@@ -23,6 +23,8 @@ export class HcError extends Error {
 export type ChannelHandlers = {
   onData: (payload: Uint8Array) => void;
   onClose: (reason: Record<string, unknown> | null) => void;
+  /** hc's RESIZE (attach with `resize_notifications`): the terminal's new size, sent before the repaint at that size */
+  onResize?: (cols: number, rows: number) => void;
 };
 
 export type Channel = {
@@ -204,6 +206,10 @@ export class HcConnection {
       // give back credit for what we took: hc holds a stream at 256 KiB unacknowledged
       this.send(frame(channel, FRAME.CREDIT, u32(payload.length)));
       h.onData(payload);
+    } else if (kind === FRAME.RESIZE) {
+      if (payload.length < 4) return;
+      const v = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
+      h.onResize?.(v.getUint16(0, true), v.getUint16(2, true));
     } else if (kind === FRAME.CLOSE) {
       this.channels.delete(channel);
       let reason = null;
