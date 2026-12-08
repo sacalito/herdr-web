@@ -94,6 +94,20 @@ export function Terminal({ address, focused }: { address: string; focused: boole
       quiet = setTimeout(show, 120);
     };
 
+    // Another viewer's size. Bigger than this pane = its bottom rows (Codex's input box) would be cut off: keep the
+    // pane's own size instead, and when this pane is the one being used, take the terminal back (hc then sizes it
+    // to this attach, the last resize sent).
+    const follow = (c: number, r: number) => {
+      const room = el.clientWidth && el.clientHeight ? fit.proposeDimensions() : undefined;
+      if (room && (c > room.cols || r > room.rows)) {
+        fit.fit();
+        if (document.activeElement === t.textarea && document.hasFocus() && document.visibilityState === "visible")
+          send({ focus: true });
+        return;
+      }
+      if (c !== t.cols || r !== t.rows) t.resize(c, r);
+    };
+
     // ?preview (screenshots, tests): draw the page without attaching, so real terminals keep their size
     const preview = new URLSearchParams(location.search).has("preview");
     const connect = () => {
@@ -122,7 +136,7 @@ export function Terminal({ address, focused }: { address: string; focused: boole
           }
           const [c, r] = m.size ?? [0, 0];
           // after the output already queued (it was drawn at the old size), before what comes next
-          if (c > 0 && r > 0) t.write("", () => (c !== t.cols || r !== t.rows) && t.resize(c, r));
+          if (c > 0 && r > 0) t.write("", () => follow(c, r));
           return;
         }
         t.write(new Uint8Array(e.data as ArrayBuffer), loading ? settle : undefined);
