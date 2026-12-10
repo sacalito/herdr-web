@@ -24,7 +24,7 @@ Each one also works alone.
 
 ## What it does
 
-- **Spaces by machine** in the sidebar; **agents** grouped Needs you / Done / Working / Idle, with how long ago.
+- **Spaces** in one list in the sidebar (each row names its machine; drag to reorder, + asks which machine); **agents** grouped Needs you / Done / Working / Idle, with how long ago.
 - **Tabs and splits** of each space, as the Herdr app arranges them.
 - **The real terminal** of every pane (xterm.js), on any machine, shared live with the Herdr app.
 - **New space** (the + on a machine), **new terminal tab** (+ in the tab bar), **close tab** (asks first),
@@ -44,7 +44,7 @@ Each one also works alone.
   Shift+Tab, Ctrl and arrows.
 - **Status bar**: machine, branch, agent count, CPU / memory / disk of the machine.
 - **Themes**: the Herdr app's own (graphite, ink, moss, paper, atom-one-dark) or System.
-- **Machines**: Add machine (over ssh, installs herdr-core there if missing), double-click a machine to rename it, right-click to remove it.
+- **Machines** (bottom of the sidebar): the list (double-click a name to rename, Remove) and Add machine (over ssh, installs herdr-core there if missing).
 
 - **Login**: one user and password (hash in `.env`), 30 days per browser; meant to sit behind Cloudflare Access too.
 
@@ -94,7 +94,7 @@ Password hash in the page, paste the line it gives over the old one in `.env`, t
 (recreates the container with the new value). Every browser signs in again.
 
 **Add your machines.** herdr-web uses an ssh key to reach them: your own `ssh/id_ed25519` + `ssh/id_ed25519.pub` (or `id_rsa`) if you put
-them there (never committed), else one it makes the first time. Open Add machine (bottom of the sidebar). It shows that public key:
+them there (never committed), else one it makes the first time. Open Machines (bottom of the sidebar). It shows that public key:
 put it in `~/.ssh/authorized_keys` of the user your agents run as on each machine (`root` on a server,
 your own user on a desktop), then add `user@host`. A new host key is accepted by itself, and herdr-core is
 installed on the machine if it has none or an old one. Use the same user your agents already run as:
@@ -105,7 +105,7 @@ herdr-core is per user, so another user means an empty machine.
 | `./data/…` | What |
 |---|---|
 | `.local/state/herdr-core`, `.config/herdr-core` | the hub's herdr-core: the machines it added, its state |
-| `.ssh/` | the ssh key (`id_ed25519` / `id_rsa`, copied from `ssh/` on every start when present; without it an `id_ed25519` is made the first time Add machine opens) and known hosts |
+| `.ssh/` | the ssh key (`id_ed25519` / `id_rsa`, copied from `ssh/` on every start when present; without it an `id_ed25519` is made the first time Machines opens) and known hosts |
 | `.config/herdr-web/settings.json` | space colors, machine order |
 
 Delete the container or the image whenever you like; `docker compose up -d --build` brings it back with

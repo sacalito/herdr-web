@@ -1,4 +1,4 @@
-import { Check, ChevronDown, ChevronRight, KeyRound, LogOut, MailBadge, Monitor, Play, Plus, Server, Settings, Trash2, X } from "lucide-react";
+import { Check, KeyRound, LogOut, MailBadge, Monitor, Play, Plus, Server, Settings, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { useSelection } from "../state.ts";
 import type { Agent, Status, World } from "../types.ts";
@@ -29,7 +29,7 @@ export function Sidebar({ world, sel }: { world: World; sel: Sel }) {
       </div>
       <div className="footer">
         <SettingsButton />
-        <AddMachine />
+        <Machines world={world} sel={sel} />
       </div>
     </aside>
   );
@@ -97,33 +97,7 @@ function useFolded<T>() {
   return [folded, toggle] as const;
 }
 
-/** The Herdr app's git tail: repo and branch, leaving out what the name or main/master already says. */
-function gitTail(name: string, git: { repo?: string; branch?: string }) {
-  const same = (a?: string) => !!a && a.toLowerCase() === name.toLowerCase();
-  const branch = !git.branch || same(git.branch) || git.branch === "main" || git.branch === "master" ? "" : git.branch;
-  const repo = same(git.repo) ? "" : git.repo ?? "";
-  return [repo, branch].filter(Boolean).join(" · ");
-}
-
 const SPACE_DRAG = "application/x-herdr-space";
-const MACHINE_DRAG = "application/x-herdr-machine";
-
-/** Machine order in the sidebar (drag a machine row onto another): the remote names, saved on the server. */
-async function moveMachine(world: World, name: string, to: string) {
-  const names = world.machines.flatMap((m) => (m.name ? [m.name] : []));
-  const from = names.indexOf(name);
-  const at = names.indexOf(to);
-  if (from < 0 || at < 0 || from === at) return;
-  names.splice(from, 1);
-  names.splice(at, 0, name);
-  try {
-    const r = await fetch("/api/machine-order", { method: "POST", body: JSON.stringify({ order: names }) });
-    if (!r.ok) toast(`Move machine: HTTP ${r.status}`);
-  } catch (e: any) {
-    toast(`Move machine: ${e.message}`);
-  }
-}
-
 /** This computer's display name (kept by the server; "" = "This computer"). */
 async function renameLocal(name: string) {
   try {
@@ -153,110 +127,97 @@ async function newSpace(sel: Sel, machine: string | null) {
   if (made?.space) sel.selectSpace(made.space);
 }
 
+/** A machine's shown name: its name, or this computer's label. */
+const machineLabel = (m: { name: string | null; label?: string }) => m.name ?? (m.label || "This computer");
+
+/** Space order in the sidebar, across machines (drag a space onto another): saved on the server. */
+async function moveSpace(world: World, id: string, to: string) {
+  const ids = world.spaces.map((s) => s.id);
+  const from = ids.indexOf(id);
+  const at = ids.indexOf(to);
+  if (from < 0 || at < 0 || from === at) return;
+  ids.splice(from, 1);
+  ids.splice(at, 0, id);
+  try {
+    const r = await fetch("/api/space-order", { method: "POST", body: JSON.stringify({ order: ids }) });
+    if (!r.ok) toast(`Move space: HTTP ${r.status}`);
+  } catch (e: any) {
+    toast(`Move space: ${e.message}`);
+  }
+}
+
+// One flat list of spaces, like Sac Herd's desktop sidebar: no machine headers. With more than one
+// machine, each row ends with its machine's name and connection dot. The + by "Spaces" asks which
+// machine a new space goes on (only one connected = made there at once).
 function SpacesList({ world, sel }: { world: World; sel: Sel }) {
-  const [folded, toggle] = useFolded<string>();
-  const [drag, setDrag] = useState<{ id: string; machine: string | null } | null>(null);
+  const [drag, setDrag] = useState<string | null>(null);
   const [over, setOver] = useState<string | null>(null);
-  const [mdrag, setMdrag] = useState<string | null>(null);
-  const [mover, setMover] = useState<string | null>(null);
-  const [menu, setMenu] = useState<{ name: string; x: number; y: number } | null>(null);
+  const [pick, setPick] = useState<{ x: number; y: number } | null>(null);
+  const many = world.machines.length > 1;
+  const ready = world.machines.filter((m) => m.connected);
+  const add = (e: React.MouseEvent) => {
+    if (ready.length === 1) return void newSpace(sel, ready[0]!.name);
+    const r = e.currentTarget.getBoundingClientRect();
+    setPick({ x: r.left, y: r.bottom + 4 });
+  };
   return (
     <section className="block spaces">
       <div className="block-head spaces-head">
         Spaces
+        {ready.length > 0 && (
+          <button className="icon-btn" title="New space" onClick={add}><Plus size={14} /></button>
+        )}
       </div>
       <div className="scroll">
-        {world.machines.map((m) => {
-          const key = m.name ?? "local";
-          const open = !folded.has(key);
-          const spaces = world.spaces.filter((s) => s.machine === m.name);
-          const mfrom = mdrag ? world.machines.findIndex((x) => x.name === mdrag) : -1;
-          const mindex = world.machines.indexOf(m);
-          const mtarget = mdrag && m.name && mdrag !== m.name && mover === m.name;
+        {world.spaces.map((s, index) => {
+          const m = world.machines.find((x) => x.name === s.machine);
+          const from = drag ? world.spaces.findIndex((x) => x.id === drag) : -1;
+          const target = drag && drag !== s.id && over === s.id;
           return (
-            <div key={key}>
-              <div
-                className={`machine${mdrag && mdrag === m.name ? " dragging" : ""}`}
-                onClick={() => toggle(key)}
-                draggable={!!m.name}
-                onDragStart={(e) => {
-                  if (!m.name) return;
-                  e.dataTransfer.setData(MACHINE_DRAG, m.name);
-                  e.dataTransfer.effectAllowed = "move";
-                  setMdrag(m.name);
-                }}
-                onDragEnd={() => (setMdrag(null), setMover(null))}
-                onDragOver={(e) => {
-                  if (!mdrag || !m.name) return;
-                  e.preventDefault();
-                  setMover(m.name);
-                }}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  if (mdrag && m.name && mdrag !== m.name) moveMachine(world, mdrag, m.name);
-                  setMdrag(null);
-                  setMover(null);
-                }}
-                onContextMenu={(e) => {
-                  if (!m.name) return;
-                  e.preventDefault();
-                  setMenu({ name: m.name, x: e.clientX, y: e.clientY });
-                }}
-              >
-                {mtarget && <div className={`drop-line ${mfrom < mindex ? "below" : "above"}`} />}
-                {m.name ? <Server size={13} /> : <Monitor size={13} />}
-                {m.name ? (
-                  <Editable className="flex1 truncate" value={m.name} onSave={(to) => renameMachine(sel, m.name!, to)} />
-                ) : (
-                  <Editable className="flex1 truncate" value={m.label ?? "This computer"} onSave={renameLocal} />
-                )}
-                {m.connected && (
-                  <span className="machine-add" title={`New space on ${m.name ?? "this computer"}`} onClick={(e) => (e.stopPropagation(), newSpace(sel, m.name))}><Plus size={12} /></span>
-                )}
-                <span className="dot6" style={{ background: m.connected ? "var(--ansi2)" : "var(--dim)" }} />
-                {open ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
-              </div>
-              {open &&
-                spaces.map((s) => {
-                  const index = world.spaces.indexOf(s);
-                  const from = drag ? world.spaces.findIndex((x) => x.id === drag.id) : -1;
-                  const target = drag && drag.machine === s.machine && drag.id !== s.id && over === s.id;
-                  return (
-                    <div
-                      key={s.id}
-                      className={`space${s.id === sel.space?.id ? " on" : ""}${drag?.id === s.id ? " dragging" : ""}`}
-                      onClick={() => sel.selectSpace(s.id)}
-                      draggable
-                      onDragStart={(e) => {
-                        e.dataTransfer.setData(SPACE_DRAG, s.id);
-                        e.dataTransfer.effectAllowed = "move";
-                        setDrag({ id: s.id, machine: s.machine });
-                      }}
-                      onDragEnd={() => (setDrag(null), setOver(null))}
-                      onDragOver={(e) => {
-                        if (!drag || drag.machine !== s.machine) return;
-                        e.preventDefault();
-                        setOver(s.id);
-                      }}
-                      onDrop={(e) => {
-                        e.preventDefault();
-                        if (drag && drag.machine === s.machine && drag.id !== s.id) herdrDo("space.move", { id: drag.id, to: s.id });
-                        setDrag(null);
-                        setOver(null);
-                      }}
-                    >
-                      {target && <div className={`drop-line ${from < index ? "below" : "above"}`} />}
-                      <span className="avatar" style={{ background: spaceFill(s.color) }}>{[...s.name][0]?.toUpperCase() ?? "?"}</span>
-                      <Editable className="space-name truncate" value={s.name} onSave={(name) => herdrDo("space.rename", { id: s.id, name })} />
-                      <span className="space-git"><span className="truncate">{gitTail(s.name, s.git)}</span></span>
-                    </div>
-                  );
-                })}
+            <div
+              key={s.id}
+              className={`space${s.id === sel.space?.id ? " on" : ""}${drag === s.id ? " dragging" : ""}`}
+              onClick={() => sel.selectSpace(s.id)}
+              draggable
+              onDragStart={(e) => {
+                e.dataTransfer.setData(SPACE_DRAG, s.id);
+                e.dataTransfer.effectAllowed = "move";
+                setDrag(s.id);
+              }}
+              onDragEnd={() => (setDrag(null), setOver(null))}
+              onDragOver={(e) => {
+                if (!drag) return;
+                e.preventDefault();
+                setOver(s.id);
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                if (drag && drag !== s.id) moveSpace(world, drag, s.id);
+                setDrag(null);
+                setOver(null);
+              }}
+            >
+              {target && <div className={`drop-line ${from < index ? "below" : "above"}`} />}
+              <span className="space-mark" style={{ background: spaceFill(s.color) }} />
+              <Editable className="space-name truncate" value={s.name} onSave={(name) => herdrDo("space.rename", { id: s.id, name })} />
+              <span className="flex1" />
+              {many && m && <span className="space-machine truncate">{machineLabel(m)}</span>}
+              {many && m && <span className="dot6" style={{ background: m.connected ? "var(--ansi2)" : "var(--dim)" }} />}
             </div>
           );
         })}
       </div>
-      {menu && <MachineMenu {...menu} onClose={() => setMenu(null)} />}
+      {pick && (
+        <ContextMenu x={pick.x} y={pick.y} onClose={() => setPick(null)}>
+          <div className="menu-title">New space on</div>
+          {ready.map((m) => (
+            <button key={m.name ?? "local"} className="menu-row plain" onClick={() => (setPick(null), newSpace(sel, m.name))}>
+              {m.name ? <Server size={13} /> : <Monitor size={13} />}
+              <span className="flex1 truncate">{machineLabel(m)}</span>
+            </button>
+          ))}
+        </ContextMenu>
+      )}
     </section>
   );
 }
@@ -281,24 +242,16 @@ export function ContextMenu({ x, y, onClose, children }: { x: number; y: number;
   );
 }
 
-/** Right-click on a machine: remove it (hc machine rm). Its terminals keep running there. */
-function MachineMenu({ name, x, y, onClose }: { name: string; x: number; y: number; onClose: () => void }) {
-  const remove = async () => {
-    onClose();
-    if (!confirm(`Remove ${name}?\nIts terminals and agents keep running there, but its spaces leave this list. Add it again to get them back.`)) return;
-    try {
-      const r = await fetch("/api/machine-rm", { method: "POST", body: JSON.stringify({ name }) });
-      const j = await r.json();
-      if (!r.ok) toast(`Remove ${name}: ${j.error}`);
-    } catch (e: any) {
-      toast(`Remove ${name}: ${e.message}`);
-    }
-  };
-  return (
-    <ContextMenu x={x} y={y} onClose={onClose}>
-      <button className="menu-row danger" onClick={remove}><Trash2 size={13} /><span className="flex1">Remove machine</span></button>
-    </ContextMenu>
-  );
+/** Remove a machine (hc machine rm). Its terminals keep running there. */
+async function removeMachine(name: string) {
+  if (!confirm(`Remove ${name}?\nIts terminals and agents keep running there, but its spaces leave this list. Add it again to get them back.`)) return;
+  try {
+    const r = await fetch("/api/machine-rm", { method: "POST", body: JSON.stringify({ name }) });
+    const j = await r.json();
+    if (!r.ok) toast(`Remove ${name}: ${j.error}`);
+  } catch (e: any) {
+    toast(`Remove ${name}: ${e.message}`);
+  }
 }
 
 /** Right-click on an agent: mark its finished turn unread (back to Done), as if nobody had looked. */
@@ -528,8 +481,8 @@ function PasswordHash({ onClose }: { onClose: () => void }) {
   );
 }
 
-/** Add a machine to herdr-core over ssh (what the Herdr app's Add machine does: `hc machine add`). */
-function AddMachine() {
+/** The machines (double-click a name to rename, Remove) and Add machine: herdr-core over ssh (`hc machine add`). */
+function Machines({ world, sel }: { world: World; sel: Sel }) {
   const [open, setOpen] = useState(false);
   const [target, setTarget] = useState("");
   const [name, setName] = useState("");
@@ -574,14 +527,30 @@ function AddMachine() {
   };
   return (
     <>
-      <button className="footer-row dimmed" onClick={() => setOpen(true)}><Plus size={14} />Add machine</button>
+      <button className="footer-row dimmed" onClick={() => setOpen(true)}><Server size={14} />Machines</button>
       {open && (
         <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && !busy && setOpen(false)}>
           <div className="dialog">
             <div className="dialog-head">
-              Add machine
+              Machines
               <button className="icon-btn" onClick={() => setOpen(false)} disabled={busy}><X size={14} /></button>
             </div>
+            <div className="machine-list">
+              {world.machines.map((m) => (
+                <div key={m.name ?? "local"} className="machine-item">
+                  {m.name ? <Server size={13} /> : <Monitor size={13} />}
+                  {m.name ? (
+                    <Editable className="flex1 truncate" value={m.name} onSave={(to) => renameMachine(sel, m.name!, to)} />
+                  ) : (
+                    <Editable className="flex1 truncate" value={m.label ?? "This computer"} onSave={renameLocal} />
+                  )}
+                  <span className="machine-state">{m.connected ? "connected" : "not connected"}</span>
+                  <span className="dot6" style={{ background: m.connected ? "var(--ansi2)" : "var(--dim)" }} />
+                  {m.name && <button className="btn" onClick={() => removeMachine(m.name!)}>Remove</button>}
+                </div>
+              ))}
+            </div>
+            <div className="dialog-sub">Add machine</div>
             <p className="dialog-note">herdr-core reaches it over ssh and runs its terminals there. First add this server's key to <code>~/.ssh/authorized_keys</code> of that user on the machine. A new host key is accepted, and herdr-core is installed there if it is missing.</p>
             {key && (
               <div className="ssh-key-box">

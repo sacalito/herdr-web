@@ -11,7 +11,7 @@ const SHARED_JSON = join(homedir(), ".config", "herdr-app", "shared.json");
 /** herdr-web's own settings (this computer's display name, space colors, machine order). */
 export const SETTINGS_JSON = join(homedir(), ".config", "herdr-web", "settings.json");
 
-export type Settings = { localName?: string; spaceColors?: Record<string, string>; machineOrder?: string[] };
+export type Settings = { localName?: string; spaceColors?: Record<string, string>; machineOrder?: string[]; spaceOrder?: string[] };
 
 /** "This computer" (the herdr-core herdr-web runs beside) is hidden with HERDR_WEB_LOCAL=0: in Docker it is only the hub. */
 const SHOW_LOCAL = process.env.HERDR_WEB_LOCAL !== "0";
@@ -306,7 +306,12 @@ export class Herdr {
         spaces.push({ id: spaceId, name: spaceName, machine: m, color: colors[spaceId] ?? PALETTE[[...spaceId].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % PALETTE.length]!, git, tabs });
       }
     }
-    return { machines, spaces, agents, panes, connected: true };
+    // Sidebar order, across machines: the one dragged in the sidebar (settings spaceOrder); spaces not in it
+    // follow, machine by machine, in each core's own order.
+    const spaceOrder = readSettings().spaceOrder ?? [];
+    const place = (id: string) => (spaceOrder.includes(id) ? spaceOrder.indexOf(id) : spaceOrder.length);
+    const sorted = spaces.map((s, i) => ({ s, i })).sort((a, b) => place(a.s.id) - place(b.s.id) || a.i - b.i).map((x) => x.s);
+    return { machines, spaces: sorted, agents, panes, connected: true };
   }
 
   /** A machine's home folder, to show paths as ~/... */

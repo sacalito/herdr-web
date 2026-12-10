@@ -257,8 +257,14 @@ const server = Bun.serve({
           return Response.json({ error: e.message }, { status: 500 });
         }
         const st = readSettings();
-        const colors = Object.fromEntries(Object.entries(st.spaceColors ?? {}).map(([k, v]) => [k.startsWith(`${name}/`) ? `${to}/${k.slice(name.length + 1)}` : k, v]));
-        writeSettings({ ...st, spaceColors: colors, ...(st.machineOrder ? { machineOrder: st.machineOrder.map((n) => (n === name ? to : n)) } : {}) });
+        const moved = (k: string) => (k.startsWith(`${name}/`) ? `${to}/${k.slice(name.length + 1)}` : k);
+        const colors = Object.fromEntries(Object.entries(st.spaceColors ?? {}).map(([k, v]) => [moved(k), v]));
+        writeSettings({
+          ...st,
+          spaceColors: colors,
+          ...(st.machineOrder ? { machineOrder: st.machineOrder.map((n) => (n === name ? to : n)) } : {}),
+          ...(st.spaceOrder ? { spaceOrder: st.spaceOrder.map(moved) } : {}),
+        });
         herdr.refreshNow();
         return Response.json({ ok: true });
       },
@@ -269,6 +275,16 @@ const server = Bun.serve({
         const { order } = (await req.json().catch(() => ({}))) as { order?: unknown };
         if (!Array.isArray(order) || !order.every((n) => typeof n === "string")) return Response.json({ error: "order must be a list of names" }, { status: 400 });
         writeSettings({ ...readSettings(), machineOrder: [...new Set(order as string[])] });
+        herdr.refreshNow();
+        return Response.json({ ok: true });
+      },
+    },
+    // Space order in the sidebar, across machines (drag a space onto another): body {order: [space ids]}, saved in settings.json
+    "/api/space-order": {
+      POST: async (req) => {
+        const { order } = (await req.json().catch(() => ({}))) as { order?: unknown };
+        if (!Array.isArray(order) || !order.every((n) => typeof n === "string")) return Response.json({ error: "order must be a list of space ids" }, { status: 400 });
+        writeSettings({ ...readSettings(), spaceOrder: [...new Set(order as string[])] });
         herdr.refreshNow();
         return Response.json({ ok: true });
       },

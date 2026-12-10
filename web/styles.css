@@ -86,20 +86,22 @@ body.resizing-row .term { pointer-events: none; }
 .scroll::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
 .agents { border-top: 1px solid var(--border); padding-top: 6px; }
 
-/* Machine header inside Spaces */
-.machine { height: 26px; display: flex; align-items: center; gap: 7px; padding: 0 8px; color: var(--dim); font-size: 11px; border-radius: 6px; cursor: pointer; }
-.machine:hover { background: var(--hover); }
-.machine-add { padding: 0 4px; border-radius: 4px; display: flex; }
-.machine-add:hover { background: var(--hover); color: var(--foreground); }
 .dot6 { width: 6px; height: 6px; border-radius: 3px; flex: none; }
 
-/* Space row */
+/* Space row: like Sac Herd's desktop sidebar, a color mark, the name, then its machine and dot */
 .space { height: 30px; display: flex; align-items: center; gap: 9px; padding: 0 8px; border-radius: 8px; cursor: pointer; }
 .space:hover { background: var(--hover); }
 .space.on { background: var(--selected); }
-.avatar { width: 18px; height: 18px; flex: none; border-radius: 5px; display: flex; align-items: center; justify-content: center; font-size: 10.5px; font-weight: 700; color: #fff; }
-.space-name { flex: 0 1 auto; min-width: 48px; }
-.space-git { flex: 1 1 auto; min-width: 0; display: flex; justify-content: flex-end; gap: 5px; font-size: 11.5px; color: var(--dim); }
+.space-mark { width: 9px; height: 9px; flex: none; border-radius: 3px; }
+.space-name { flex: 0 1 auto; min-width: 48px; color: var(--muted); }
+.space.on .space-name { color: var(--foreground); }
+.space-machine { flex: 0 1 auto; max-width: 96px; font-size: 11px; color: var(--dim); }
+
+/* Machines dialog */
+.machine-list { display: flex; flex-direction: column; gap: 2px; margin: 4px 0 14px; }
+.machine-item { height: 32px; display: flex; align-items: center; gap: 8px; padding: 0 4px; font-size: 12.5px; }
+.machine-state { font-size: 11px; color: var(--dim); }
+.dialog-sub { font-weight: 600; font-size: 13px; margin-bottom: 6px; }
 
 /* Agents list */
 .group { height: 30px; padding: 8px 8px 0; display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 500; cursor: pointer; }
@@ -157,7 +159,6 @@ body.resizing-row .term { pointer-events: none; }
 /* the history replay is drawn hidden (Terminal.tsx) */
 .term.loading .xterm { visibility: hidden; }
 .term .xterm-viewport { background-color: var(--background) !important; }
-.avatar { color: #fff; }
 .term .xterm-viewport::-webkit-scrollbar { width: 8px; }
 .term .xterm-viewport::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
 
@@ -194,7 +195,7 @@ body.resizing-row .term { pointer-events: none; }
 .rename { min-width: 0; flex: 1; font: inherit; color: var(--foreground); background: var(--input, var(--background)); border: 1px solid var(--accent); border-radius: 5px; padding: 1px 5px; outline: none; }
 
 /* Reorder: dragged item fades, a 2px accent line shows where it lands */
-.space, .tab, .machine { position: relative; }
+.space, .tab { position: relative; }
 .dragging { opacity: 0.5; }
 .drop-line { position: absolute; left: 0; right: 0; height: 2px; background: var(--accent); }
 .drop-line.above { top: 0; }
@@ -268,7 +269,7 @@ a.menu-row { text-decoration: none; }
   .pane-body { padding: 6px 6px; }
   .status { gap: 10px; padding: 0 10px; font-size: 11px; }
   .status-load { display: none; }
-  .space, .agent, .footer-row, .machine { min-height: 36px; }
+  .space, .agent, .footer-row { min-height: 36px; }
 }
 
 /* Key bar for touch screens, above the status bar */
