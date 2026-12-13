@@ -1,0 +1,19 @@
+/* The meta line over the chat (web/chat/MetaBar.tsx): model, effort, permission mode, context ring. */
+.chat-meta { flex: none; background: var(--background); border-bottom: 1px solid var(--border); }
+.chat-meta-row { height: 36px; display: flex; align-items: center; gap: 7px; padding: 0 14px; overflow-x: auto; scrollbar-width: none; }
+.chat-meta-row::-webkit-scrollbar { display: none; }
+.chat-meta-chip { flex: none; display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px; border-radius: 12px; background: var(--hover); color: var(--muted); font-weight: 500; font-size: 12.5px; white-space: nowrap; user-select: none; }
+.chat-meta-chip:hover { background: var(--selected); color: var(--foreground); }
+.chat-meta-dim { color: var(--dim); }
+.chat-meta-fill { flex: 1; min-width: 4px; }
+.chat-meta-ring { flex: none; display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 4px; border-radius: 12px; user-select: none; }
+.chat-meta-ring:hover { background: var(--hover); }
+.chat-meta-pct { font-weight: 500; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.chat-tone-muted { color: var(--muted); }
+.chat-tone-accent { color: var(--accent); }
+.chat-tone-working { color: var(--working); }
+.chat-tone-blocked { color: var(--blocked); }
+.chat-tone-dim { color: var(--dim); }
+.chat-meta-chip.chat-tone-accent:hover { color: var(--accent); }
+.chat-meta-chip.chat-tone-working:hover { color: var(--working); }
+.chat-meta-chip.chat-tone-blocked:hover { color: var(--blocked); }

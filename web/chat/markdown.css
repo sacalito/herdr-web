@@ -1,0 +1,59 @@
+/* Markdown in assistant messages + code blocks (web/chat/Markdown.tsx; port of herdr-app Markdown styles). */
+.chat-md { color: var(--foreground); font-size: 15px; line-height: 1.62; overflow-wrap: anywhere; user-select: text; min-width: 0; }
+.chat-md.noselect { user-select: none; }
+.chat-md > * + * { margin-top: 12px; }
+:where(.chat-md-p) { margin: 0; white-space: pre-wrap; }
+:where(.chat-md-h) { margin: 0; color: var(--foreground); }
+.chat-md > * + .chat-md-h { margin-top: 18px; }
+.chat-md h1.chat-md-h { font-size: 21px; line-height: 1.35; font-weight: 700; letter-spacing: -0.3px; }
+.chat-md h2.chat-md-h { font-size: 18px; line-height: 1.38; font-weight: 700; letter-spacing: -0.2px; }
+.chat-md h3.chat-md-h { font-size: 16px; line-height: 1.45; font-weight: 600; }
+.chat-md strong { font-weight: 600; }
+.chat-md del { color: var(--muted); }
+.chat-md-link { color: var(--accent); text-decoration: none; cursor: pointer; }
+.chat-md-link:hover { text-decoration: underline; }
+.chat-md-code { font-family: var(--mono-font); font-size: 0.88em; padding: 1px 5px; border-radius: 5px; background: var(--hover); color: light-dark(var(--ansi1), var(--ansi3)); white-space: pre-wrap; }
+.chat-md.dim, .chat-md.dim .chat-md-p { color: var(--muted); font-size: 14px; line-height: 1.55; }
+
+.chat-md > .chat-md-list { margin-top: 7px; }
+.chat-md-li { display: flex; margin-top: 5px; }
+.chat-md-li:first-child { margin-top: 0; }
+.chat-md-li-body { flex: 1; min-width: 0; }
+.chat-md-li-body > * + * { margin-top: 8px; }
+.chat-md-bullet { width: 22px; flex: none; color: var(--dim); font-weight: 500; }
+.chat-md-num { min-width: 24px; padding-right: 6px; flex: none; color: var(--dim); font-weight: 500; font-variant-numeric: tabular-nums; }
+.chat-md-check { width: 16px; height: 16px; flex: none; margin: 4px 8px 0 0; border-radius: 5px; border: 1.5px solid var(--dim); display: inline-flex; align-items: center; justify-content: center; }
+.chat-md-check.on { background: var(--accent); border-color: var(--accent); }
+
+:where(.chat-md-quote) { margin: 0; }
+.chat-md-quote { padding-left: 13px; border-left: 3px solid var(--border); }
+.chat-md-quote > * + * { margin-top: 10px; }
+.chat-md-quote, .chat-md-quote .chat-md-p { color: var(--muted); }
+.chat-md-hr { border: 0; height: 1px; background: var(--border); margin: 18px 0 6px; }
+
+.chat-md-table-wrap { overflow-x: auto; max-width: 100%; }
+.chat-md-table { border-collapse: separate; border-spacing: 0; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; font-size: 14px; line-height: 1.43; }
+.chat-md-table th, .chat-md-table td { padding: 8px 12px; min-width: 80px; max-width: 320px; text-align: left; vertical-align: top; border-right: 1px solid var(--border); }
+.chat-md-table th:last-child, .chat-md-table td:last-child { border-right: 0; }
+.chat-md-table th { background: var(--hover); font-weight: 600; }
+.chat-md-table td { border-top: 1px solid var(--border); }
+
+/* Code block (also tool inputs / results) */
+.chat-code { border-radius: 12px; border: 1px solid var(--border); background: var(--chrome); overflow: hidden; min-width: 0; }
+.chat-code.flat { border-radius: 0; border: 0; }
+.chat-code-head { height: 34px; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 4px 0 13px; background: var(--hover); border-bottom: 1px solid var(--border); }
+.chat-code-lang { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dim); font-family: var(--mono-font); font-size: 12px; }
+.chat-code-copy { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 9px; border-radius: 7px; color: var(--muted); font-weight: 500; font-size: 12.5px; flex: none; }
+.chat-code-copy:hover { background: var(--selected); color: var(--foreground); }
+.chat-code-copy.copied, .chat-code-copy.copied:hover { color: var(--ansi2); }
+.chat-code-body { margin: 0; padding: 12px 13px; overflow: auto; font-family: var(--mono-font); font-size: 13px; line-height: 1.55; color: var(--terminal_foreground); white-space: pre; tab-size: 4; user-select: text; }
+.chat-code-body code { font: inherit; }
+
+@media (max-width: 760px) {
+  .chat-md { font-size: 16px; line-height: 1.53; }
+  .chat-md.dim, .chat-md.dim .chat-md-p { font-size: 14.5px; }
+}
+@media (pointer: coarse) {
+  /* phones: a long press opens the message actions (Select text gives a selectable copy) */
+  .chat-md { user-select: none; -webkit-user-select: none; }
+}

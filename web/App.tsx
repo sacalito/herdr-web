@@ -2,7 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import { FilesPanel } from "./components/Files.tsx";
 import { KeyBar } from "./components/KeyBar.tsx";
 import { Sidebar } from "./components/Sidebar.tsx";
-import { PaneTree, StatusBar, TabBar } from "./components/Work.tsx";
+import { PaneTree, StatusBar, TabBar, setPaneView, togglePaneView, useChatKeys, usePaneView } from "./components/Work.tsx";
+import { liveTerminals } from "./components/Terminal.tsx";
+import { NewAgent, openNewAgent } from "./chat/NewAgent";
+import { SearchDialog, openSearch } from "./chat/SearchDialog";
+import { toast as chatToast } from "./chat/overlay";
 import { useToast } from "./actions.ts";
 import { useAlerts } from "./alerts.ts";
 import { paneById, useSelection, useWorld } from "./state.ts";
@@ -40,6 +44,43 @@ export function App() {
   useAlerts(world, pane, (a) => sel.focusPane(a.space, a.tab, a.address));
   useOpenFromNotification(sel.focusPane);
   const kept = useKeptTabs(world, tab?.id, space);
+  const focusedPane = paneById(world, pane ?? "");
+  const paneView = usePaneView(pane);
+
+  // chat mode: show an agent's pane on Chat (Search all agents, New agent); a new terminal is opened once this
+  // browser's world has it (the core made it; /ws tells us a moment later)
+  const [opening, setOpening] = useState<{ address: string; view: "chat" | "terminal"; until: number } | null>(null);
+  const openPane = (address: string, view: "chat" | "terminal") => {
+    const p = paneById(world, address);
+    const s = p && world.spaces.find((x) => x.tabs.some((t) => t.id === p.tab));
+    if (!p || !s) return false;
+    setPaneView(address, view);
+    sel.focusPane(s.id, p.tab, address);
+    return true;
+  };
+  useEffect(() => {
+    if (!opening) return;
+    if (openPane(opening.address, opening.view)) return setOpening(null);
+    const left = opening.until - Date.now();
+    if (left <= 0) {
+      chatToast(`${opening.address} started, but it is not in the list yet`, "info");
+      return setOpening(null);
+    }
+    const t = setTimeout(() => setOpening((o) => (o ? { ...o } : o)), Math.min(left, 1000));
+    return () => clearTimeout(t);
+  }, [opening, world]);
+  const newAgentHere = () => openNewAgent({ machine: space?.machine ?? null, space: space?.id, folder: focusedPane?.path || undefined });
+  useChatKeys({
+    search: openSearch,
+    newAgent: newAgentHere,
+    toggle: () => {
+      if (!pane) return;
+      const toTerminal = paneView === "chat";
+      togglePaneView(pane);
+      // the terminal takes the keyboard back on its own (focused prop); leaving it, let go of it
+      if (!toTerminal) liveTerminals.get(pane)?.blur();
+    },
+  });
 
   return (
     <div className={`app${drawer ? " drawer" : ""}`} style={{ ["--sidebar-w" as string]: `${width}px`, ["--files-w" as string]: `${filesWidth}px` }}>
@@ -47,23 +88,26 @@ export function App() {
       <div className={`sidebar-grip${sizingSidebar ? " on" : ""}`} onPointerDown={startResize} title="Drag to resize" />
       {drawer && <div className="scrim" onClick={() => setDrawer(false)} />}
       <main className="work">
-        <TabBar space={space} active={tab} onSelect={(t) => space && sel.selectTab(space.id, t)} onMenu={() => setDrawer(true)} files={files} onFiles={() => toggleFiles(!files)} />
+        <TabBar space={space} active={tab} onSelect={(t) => space && sel.selectTab(space.id, t)} onMenu={() => setDrawer(true)} files={files} onFiles={() => toggleFiles(!files)} folder={focusedPane?.path || undefined} />
         <div className="work-body">
           {kept.map(({ space: s, tab: t }) => (
             <div key={t.id} className="tab-view" hidden={t.id !== tab?.id}>
-              <PaneTree node={t.root} world={world} focused={t.id === tab?.id ? pane : undefined} onFocus={(p) => sel.focusPane(s.id, t.id, p)} />
+              <PaneTree node={t.root} world={world} focused={t.id === tab?.id ? pane : undefined} onFocus={(p) => sel.focusPane(s.id, t.id, p)} shown={t.id === tab?.id} onFiles={() => toggleFiles(true)} />
             </div>
           ))}
           {!(tab && space) && (
             <div className="empty">{!online ? `Connecting to ${NAME}…` : !world.connected ? "Connecting to herdr-core…" : "No spaces yet."}</div>
           )}
           {files && tab && space && <div className={`files-grip${sizingFiles ? " on" : ""}`} onPointerDown={startFilesResize} title="Drag to resize" />}
-          {files && tab && space && <FilesPanel machine={space?.machine ?? null} start={paneById(world, pane ?? "")?.path} onClose={() => toggleFiles(false)} />}
+          {files && tab && space && <FilesPanel machine={space?.machine ?? null} start={focusedPane?.path} onClose={() => toggleFiles(false)} />}
         </div>
-        <KeyBar pane={pane} />
+        {/* the phone key bar types into a terminal: only while the focused pane shows one */}
+        <KeyBar pane={paneView === "chat" ? undefined : pane} />
         <StatusBar world={world} space={space} online={online} />
         {toast && <div className="toast">{toast}</div>}
       </main>
+      <SearchDialog world={world} onOpen={(address) => openPane(address, "chat")} />
+      <NewAgent world={world} onStarted={(address, view) => setOpening({ address, view, until: Date.now() + 15_000 })} />
     </div>
   );
 }

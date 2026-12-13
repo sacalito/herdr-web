@@ -1,0 +1,12 @@
+/* Todo strip above the message box (web/chat/TodoStrip.tsx). */
+.chat-todos { border-radius: 16px; border: 1px solid var(--border); background: var(--popover); overflow: hidden; }
+.chat-todos-head { height: 38px; display: flex; align-items: center; gap: 9px; padding: 0 12px; user-select: none; }
+.chat-todos-head:hover { background: var(--hover); }
+.chat-todos-icon { flex: none; color: var(--muted); }
+.chat-todos-count { flex: none; color: var(--muted); font-weight: 600; font-size: 13px; font-variant-numeric: tabular-nums; }
+.chat-todos-now { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--foreground); font-size: 13.5px; }
+.chat-todos-chevron { flex: none; color: var(--dim); transition: transform 0.16s ease-out; }
+.chat-todos.open .chat-todos-chevron { transform: rotate(180deg); }
+.chat-todos-bar { height: 2px; background: var(--hover); }
+.chat-todos-fill { height: 2px; background: var(--ansi2); transition: width 0.3s ease-out; }
+.chat-todos-list { padding: 7px 0; max-height: 40dvh; overflow-y: auto; animation: chat-fade 0.16s ease-out; }

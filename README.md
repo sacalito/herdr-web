@@ -32,6 +32,12 @@ Each one also works alone.
 - **Send anything to an agent**: drop files or folders on a pane, paste a screenshot, or the paperclip. The
   file is copied to `/tmp/herdr-web/<terminal>/` on that agent's machine and its path is typed into the
   terminal without Enter (Claude Code shows it as `[Image #1]`). Any size.
+- **Chat view** of every agent (Claude Code, Codex), the same as Sac Herd's: Chat | Terminal per pane (Ctrl/Cmd+J),
+  messages, tool calls with diffs, thinking, todos, the live answer and status line, model / context / mode bar,
+  questions as buttons (1-9), `/` commands and skills and `@` files with suggestions, attachments (drop, paste,
+  paperclip), history and snippets, stop, resume a past session, search in a chat (Ctrl/Cmd+F) or across all
+  agents (Ctrl/Cmd+K), new agent (Ctrl/Cmd+Shift+O). Local first: each chat is kept in the browser (IndexedDB)
+  and opens at once; messages written offline wait and go out on reconnect.
 - **Files**: browse the focused pane's folder on its machine, view text, images, PDF, video and audio,
   download any file.
 - **Alerts**: the Herdr app's sounds in open tabs when an agent needs you or is done, and a desktop
@@ -69,6 +75,9 @@ browser ──HTTP + WebSockets──> herdr-web (Bun) ──one `hc connect`─
 - **Live view**: herdr-web follows herdr-core's event stream and pushes the whole picture to every open
   browser over one WebSocket. Each visible terminal has its own WebSocket, attached to the terminal
   through herdr-core (the same stream the Herdr app shows).
+- **Chat** runs Sac Herd's own herdr-core client (`web/core/`, copied from herdr-app `src/core`) in the browser,
+  over `/hc`: a WebSocket the server pipes to its own `herdr-core connect`. It reads each agent's transcript
+  on its machine and only what is new, while herdr-core says the terminal changed.
 - **Everything on a machine** (listing folders, reading or writing files, git branch, CPU load) is done
   through herdr-core on that machine (`machine.exec`, `file.write`), so it works the same on every machine.
 
