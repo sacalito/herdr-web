@@ -8,6 +8,7 @@ import index from "../web/index.html";
 import { hcBin } from "./hc/connection.ts";
 import { Herdr, readSettings, writeSettings } from "./herdr.ts";
 import { type TermData, termClose, termMessage, termOpen } from "./terminal.ts";
+import { type HcData, hcClose, hcDrain, hcMessage, hcOpen } from "./hc-bridge.ts";
 import { fileResponse, list, removePath, zipStart, zipState } from "./files.ts";
 import { paneSwap, spaceMove, spaceNew, spaceRename, tabClose, tabMove, tabNew, tabRename } from "./layout.ts";
 import { appendAt, makeDir, putFile, putInDir, putInFolder, safeRel } from "./upload.ts";
@@ -23,7 +24,7 @@ const SSH_RSA = join(homedir(), ".ssh", "id_rsa");
 const SSH_KEY = join(homedir(), ".ssh", "id_ed25519");
 
 /** looking = the pane an open tab shows while it is visible and focused (no push for that one). */
-type WsData = { kind: "world"; looking?: string | null } | TermData;
+type WsData = { kind: "world"; looking?: string | null } | TermData | HcData;
 const protect = protector<WsData>();
 
 /** ssh once with StrictHostKeyChecking=accept-new so a new host's key lands in known_hosts. `user@host:port` as hc takes it. */
@@ -468,6 +469,8 @@ const server = Bun.serve({
     if (!signedIn(req)) return Response.json({ error: "sign in" }, { status: 401 });
     // /ws: the world, pushed on every change
     if (url.pathname === "/ws" && srv.upgrade(req, { data: { kind: "world" } })) return;
+    // /hc: a raw byte pipe to `herdr-core connect` for the browser's core session (chat mode)
+    if (url.pathname === "/hc" && srv.upgrade(req, { data: { kind: "hc" } })) return;
     // /term?t=server-1/t4&cols=120&rows=40&h=500: one live terminal (h = history lines to replay)
     if (url.pathname === "/term") {
       const terminal = url.searchParams.get("t") ?? "";
@@ -481,14 +484,18 @@ const server = Bun.serve({
   },
   websocket: {
     data: {} as WsData,
+    // /hc carries terminal.put (8 MB, base64 in JSON) in one message
+    maxPayloadLength: 32 * 1024 * 1024,
     open(ws) {
       if (ws.data.kind === "term") return termOpen(ws as any, herdr);
+      if (ws.data.kind === "hc") return hcOpen(ws as any);
       worldSockets.add(ws as any);
       ws.subscribe("world");
       ws.send(JSON.stringify({ type: "world", world: herdr.current }));
     },
     message(ws, msg) {
       if (ws.data.kind === "term") return termMessage(ws as any, msg);
+      if (ws.data.kind === "hc") return hcMessage(ws as any, msg);
       // {looking: "<pane>" | null}: what this tab shows while visible and focused
       try {
         const m = JSON.parse(String(msg));
@@ -497,7 +504,11 @@ const server = Bun.serve({
     },
     close(ws) {
       if (ws.data.kind === "term") termClose(ws as any);
+      else if (ws.data.kind === "hc") hcClose(ws as any);
       else worldSockets.delete(ws as any);
+    },
+    drain(ws) {
+      if (ws.data.kind === "hc") hcDrain(ws as any);
     },
   },
 });

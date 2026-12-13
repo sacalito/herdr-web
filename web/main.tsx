@@ -3,6 +3,8 @@ import { App } from "./App.tsx";
 import { Login } from "./components/Login.tsx";
 import { apply, setDefault } from "./theme.ts";
 import { setName } from "./name.ts";
+import { startCoreSession } from "./chat/session.ts";
+import { Overlays } from "./chat/overlay.tsx";
 
 apply();
 
@@ -28,7 +30,19 @@ fetch("/api/me").then(
     const me = (await r.json().catch(() => ({}))) as { theme?: string; name?: string };
     setDefault(me.theme);
     setName(me.name);
-    createRoot(document.getElementById("root")!).render(r.status === 401 ? <Login /> : <App />);
+    if (r.status === 401) return createRoot(document.getElementById("root")!).render(<Login />);
+    signedIn();
   },
-  () => createRoot(document.getElementById("root")!).render(<App />),
+  () => signedIn(),
 );
+
+/** The app, its chat-mode core session (web/chat/session.ts: one per tab, preloads every agent's chat) and overlays. */
+function signedIn() {
+  void startCoreSession().catch((e) => console.error("core session:", e));
+  createRoot(document.getElementById("root")!).render(
+    <>
+      <App />
+      <Overlays />
+    </>,
+  );
+}
