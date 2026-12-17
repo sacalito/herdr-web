@@ -262,7 +262,7 @@ export function sendMessage(session: HerdrSession, feed: ChatFeed, key: ChatKey,
   const list = outbox.get(key) ?? [];
   // older ones still waiting go first: the agent gets them in the order they were written
   const behind = list.some((o) => o.state === "waiting" && !stale(o, now));
-  const out: Out = { id: newOutId(), text, words: opts.words || undefined, time: now, state: connected(session) && !behind ? "sending" : "waiting", viaPrompt: opts.viaPrompt || undefined };
+  const out: Out = { id: newOutId(), text, words: opts.words, time: now, state: connected(session) && !behind ? "sending" : "waiting", viaPrompt: opts.viaPrompt || undefined };
   setOutList(key, [...list, out]);
   remember(key, text);
   if (out.state === "waiting") return connected(session) ? flushOutbox(profileId, session) : Promise.resolve();
