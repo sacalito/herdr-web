@@ -1,4 +1,4 @@
-// Ported from herdr-app src/ui/chat/outbox-logic.ts at 7320ece (herdr-web: import path only).
+// Ported from herdr-app src/ui/chat/outbox-logic.ts at 90c50b1 (herdr-web: import path only).
 // The outbox's rules, apart from React and the phone's storage (tested in tools/core/outbox.test.ts).
 // A message is in the outbox from the moment it is sent until the agent's transcript has it. There is no
 // message id on the way (terminal.send pastes text), so reading the transcript is the only dedupe.
@@ -66,10 +66,16 @@ export function matches(out: Out, m: ChatMessage): boolean {
  */
 export function settle(list: Out[], messages: ChatMessage[], claimed: ReadonlySet<string>, now = Date.now()): { left: Out[]; used: string[]; expired: boolean } {
   const users = messages.filter((m) => m.role === "user" && !claimed.has(m.id)).slice(-50);
+  // a /clear started a new conversation: what was delivered before it will never show up in this one
+  const cleared = messages.reduce((t, m) => (m.role === "user" && /^\/clear\b/.test(norm(textOf(m))) ? Math.max(t, m.time) : t), 0);
   const used: string[] = [];
   let expired = false;
   const left = list.filter((o) => {
     if (o.state === "waiting") return true;
+    if ((o.state === "sent" || o.state === "queued") && (o.sentAt ?? o.time) < cleared) {
+      expired = true;
+      return false;
+    }
     // delivered and never seen (a cleared chat, another program): gone after an hour, not only at the next start
     if ((o.state === "sent" || o.state === "queued") && now - (o.sentAt ?? o.time) > KEEP_DELIVERED_MS) {
       expired = true;
