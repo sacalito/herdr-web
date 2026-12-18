@@ -179,13 +179,14 @@ async function push(session: HerdrSession, key: ChatKey, id: string, opts: { via
     const out = findOut(key, id);
     if (!out) return;
     const busy = opts.busy ?? working(session, address);
+    let joined = false;
     // saved as "sending" before it goes: killed now, it comes back unsure
     patchOut(key, id, { state: "sending", sentAt: Date.now(), error: undefined, force: undefined });
     try {
       if (opts.via && out.viaPrompt) await opts.via.choose(null, out.text);
-      else await session.send(address, out.text);
+      else joined = (await session.send(address, out.text)) === true;
       // an agent in the middle of a turn takes it when the turn ends
-      patchOut(key, id, { state: busy ? "queued" : "sent" });
+      patchOut(key, id, { state: busy ? "queued" : "sent", ...(joined ? { joined: true } : {}) });
     } catch (e) {
       const f = failureOf(e);
       // unsure: a second try must look at the transcript first

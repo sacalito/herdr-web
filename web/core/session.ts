@@ -348,7 +348,7 @@ class Session implements HerdrSession, SessionExtras {
     }, 0);
   }
 
-  async send(address: string, text: string): Promise<void> {
+  async send(address: string, text: string): Promise<boolean> {
     // a slash command (/clear, /new, /resume, /compact...) may switch the agent to another session file:
     // its feed reads every 500 ms until it did (or 10 s)
     const slash = text.trimStart().startsWith("/");
@@ -366,7 +366,7 @@ class Session implements HerdrSession, SessionExtras {
       await this.need().call("terminal.keys", { terminal: address, keys: ["enter"] }, { timeoutMs: 30_000 });
       this.feeds.get(address)?.stir();
       this.builder.soon();
-      return;
+      return false;
     }
     // a stopped message that had no answer yet: Claude Code takes it back out of the session and puts it in the box,
     // as Esc does in the terminal. Plain text comes back into the chat's draft (input-sync); one with an image or a
@@ -374,7 +374,8 @@ class Session implements HerdrSession, SessionExtras {
     // (2026-12-18: a stopped "[Image #8] remove icon" was lost when the next message was sent)
     const back = this.stopped.get(address);
     this.stopped.delete(address);
-    if (back && !slash && typed === null && held?.trim()) text = `${back}\n\n${text}`;
+    const joined = !!(back && !slash && typed === null && held?.trim());
+    if (joined) text = `${back}\n\n${text}`;
     const inBox = typed || held;
     if (inBox && inBox.trim()) {
       await this.typeInto(address, [clearKeys(inBox)]);
@@ -392,6 +393,7 @@ class Session implements HerdrSession, SessionExtras {
     if (slash) this.feeds.get(address)?.expectSwitch();
     this.feeds.get(address)?.stir();
     this.builder.soon();
+    return joined;
   }
 
   async sessions(address: string): Promise<PastSession[]> {

@@ -28,6 +28,8 @@ export type Out = {
   error?: string;
   /** sent while a menu was open: goes through feed.choose */
   viaPrompt?: boolean;
+  /** a stopped message went in front of it (session.send): the transcript has both as one, this one's text last */
+  joined?: boolean;
   /** read the transcript before sending (it may already be there: Retry, Send again) */
   check?: boolean;
   /** that read is happening now */
@@ -53,6 +55,8 @@ export function matches(out: Out, m: ChatMessage): boolean {
   // Claude Code puts "[Image #N]" where an attached image was, before or after the typed words
   const have = norm(textOf(m).replace(/\[Image #\d+\]/g, " "));
   if (have === norm(out.text)) return true;
+  // sent after a stopped message: "<stopped one> <this one>" (2026-12-18: it stayed as a second, "Sent" bubble)
+  if (out.joined && have.endsWith(norm(out.words ?? out.text)) && norm(out.words ?? out.text)) return true;
   if (out.words === undefined) return false;
   const words = norm(out.words);
   // attachments alone (no words): the agent's message is only its images ("[Image #10]" + the picture)

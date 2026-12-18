@@ -261,7 +261,8 @@ export interface HerdrSession {
 
   chat(address: string): ChatFeed;
   /** paste + Enter (terminal.send) */
-  send(address: string, text: string): Promise<void>;
+  /** true = a stopped message (Claude Code put it back into the box) went in front of this one (Session.send) */
+  send(address: string, text: string): Promise<boolean | void>;
   /** keys typed into the terminal's input box (input.ts inputEdit pieces), through a short attach at the
    *  terminal's own size (it never resizes it); no Enter. Missing = no chat <-> terminal sync */
   typeInto?(address: string, writes: string[]): Promise<void>;
