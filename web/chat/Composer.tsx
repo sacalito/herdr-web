@@ -16,7 +16,7 @@
 // Outside the box: "/" anywhere in this chat (not in a text field) = focus the box and start a command.
 // Files: the paperclip, a paste (screenshots are renamed screenshot-<time>.png), or a drop anywhere on the
 // chat (the nearest `[data-chat-drop]` / `.chat-view` around the composer, else the composer itself).
-import { ArrowUp, BookMarked, BookmarkPlus, Camera, ClipboardPaste, CornerDownLeft, Eraser, File as FileIcon, Folder, History, Image as ImageIcon, Paperclip, Plus, Square, Trash2, Undo2, X } from "lucide-react";
+import { ArrowUp, BookMarked, BookmarkPlus, Camera, ClipboardPaste, CornerDownLeft, Eraser, File as FileIcon, Folder, History, Image as ImageIcon, Paperclip, Plus, RotateCw, Square, Trash2, Undo2, X } from "lucide-react";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { ChatFeed, FileEntry, HerdrSession, SlashCommand } from "../core/contract";
 import { getDraft, setDraft, useDraft } from "./drafts";
@@ -36,6 +36,23 @@ import "./promptcard.css";
 
 // the agent's commands and its folders' listings, fetched once per chat (per host + address)
 const commandCache = new Map<ChatKey, SlashCommand[]>();
+/** what each chip was made from, so a failed upload can be tried again (chip id -> picked) */
+const pickedOf = new Map<number, Picked>();
+const LINK_WAIT_MS = 30_000;
+
+/** Resolves once the session is connected (at once when it is), false after `ms` without it. */
+function whenConnected(session: HerdrSession, ms = LINK_WAIT_MS): Promise<boolean> {
+  if (session.state.kind === "connected") return Promise.resolve(true);
+  return new Promise((done) => {
+    const off = session.subscribe(() => {
+      if (session.state.kind !== "connected") return;
+      clearTimeout(timer);
+      off();
+      done(true);
+    });
+    const timer = setTimeout(() => (off(), done(false)), ms);
+  });
+}
 const commandPending = new Set<ChatKey>();
 const lsCache = new Map<string, FileEntry[]>();
 const lsPending = new Set<string>();
@@ -157,23 +174,51 @@ export function Composer({ session, feed, address, chatKey, working, promptOpen,
 
   // An attachment is sent to the agent's machine right away and stays a chip. Its path is NOT typed into the
   // box (typing next to it used to land inside the path): the paths are added after the text when it is sent.
-  const add = useCallback(
-    async (picked: Picked[]) => {
-      for (const p of picked) {
-        const id = nextChipId();
-        setChips(chatKey, (c) => [...c, { id, name: p.name, preview: p.preview }]);
+  // The upload waits for the link (30 s) and tries once more after a failure. A chip that still fails stays red,
+  // blocks Send, and a click tries it again (2026-12-18: a failed photo was dropped by Send and only the words went).
+  const upload = useCallback(
+    async (id: number, p: Picked) => {
+      const progress = (done: number) => setChips(chatKey, (c) => c.map((x) => (x.id === id ? { ...x, progress: done } : x)));
+      const once = async () => {
+        if (!(await whenConnected(session))) throw new Error("not connected to the machine");
+        return sendBeside(session, address, p, progress);
+      };
+      try {
+        let path: string;
         try {
-          const path = await sendBeside(session, address, p, (done) => setChips(chatKey, (c) => c.map((x) => (x.id === id ? { ...x, progress: done } : x))));
-          setChips(chatKey, (c) => c.map((x) => (x.id === id ? { ...x, path: quote(path), progress: undefined } : x)));
-          haptics.success();
-        } catch (e) {
-          setChips(chatKey, (c) => c.map((x) => (x.id === id ? { ...x, failed: true } : x)));
-          toast(`Send ${p.name}: ${e instanceof Error ? e.message : String(e)}`);
+          path = await once();
+        } catch {
+          path = await once();
         }
+        setChips(chatKey, (c) => c.map((x) => (x.id === id ? { ...x, path: quote(path), progress: undefined } : x)));
+        pickedOf.delete(id);
+        haptics.success();
+      } catch (e) {
+        setChips(chatKey, (c) => c.map((x) => (x.id === id ? { ...x, failed: true, progress: undefined } : x)));
+        toast(`Send ${p.name}: ${e instanceof Error ? e.message : String(e)}. Click it to try again.`);
       }
     },
     [session, address, chatKey],
   );
+
+  const add = useCallback(
+    async (picked: Picked[]) => {
+      for (const p of picked) {
+        const id = nextChipId();
+        pickedOf.set(id, p);
+        setChips(chatKey, (c) => [...c, { id, name: p.name, preview: p.preview }]);
+        await upload(id, p);
+      }
+    },
+    [upload, chatKey],
+  );
+
+  const retryChip = (chip: Chip) => {
+    const p = pickedOf.get(chip.id);
+    if (!p) return toast(`${chip.name} cannot be sent again: remove it and add it once more`);
+    setChips(chatKey, (c) => c.map((x) => (x.id === chip.id ? { ...x, failed: undefined } : x)));
+    void upload(chip.id, p);
+  };
   const addRef = useRef(add);
   addRef.current = add;
 
@@ -316,12 +361,15 @@ export function Composer({ session, feed, address, chatKey, working, promptOpen,
 
   const removeChip = (chip: Chip) => {
     revoke(chip);
+    pickedOf.delete(chip.id);
     setChips(chatKey, (c) => c.filter((x) => x.id !== chip.id));
   };
 
   const uploading = chips.some((c) => !c.path && !c.failed);
+  // a failed attachment is never dropped by Send: click it to try again, or remove it
+  const failed = chips.some((c) => c.failed);
   const paths = chips.flatMap((c) => (c.path ? [c.path] : []));
-  const canSend = (text.trim().length > 0 || paths.length > 0) && !uploading;
+  const canSend = (text.trim().length > 0 || paths.length > 0) && !uploading && !failed;
 
   /** The message as it goes out: the words first, then the attachments' paths (already quoted) on their own line. */
   const compose = () => [text.trim(), paths.join(" ")].filter(Boolean).join("\n");
@@ -329,7 +377,10 @@ export function Composer({ session, feed, address, chatKey, working, promptOpen,
   const clear = () => {
     draftSent(chatKey);
     setDraft(chatKey, "");
-    for (const c of chips) revoke(c);
+    for (const c of chips) {
+      revoke(c);
+      pickedOf.delete(c.id);
+    }
     setChips(chatKey, () => []);
     histPos.current = -1;
   };
@@ -554,7 +605,7 @@ export function Composer({ session, feed, address, chatKey, working, promptOpen,
         {chips.length > 0 && (
           <div className="chat-chips">
             {chips.map((c) => (
-              <div key={c.id} className={`chat-chip${c.preview ? "" : " file"}${c.failed ? " failed" : ""}`} title={c.failed ? `${c.name}: not sent` : c.path ?? c.name}>
+              <div key={c.id} className={`chat-chip${c.preview ? "" : " file"}${c.failed ? " failed" : ""}`} title={c.failed ? `${c.name}: not sent, click to try again` : c.path ?? c.name}>
                 {c.preview ? (
                   <img src={c.preview} alt="" draggable={false} />
                 ) : (
@@ -562,6 +613,11 @@ export function Composer({ session, feed, address, chatKey, working, promptOpen,
                     <FileIcon size={18} color="var(--muted)" />
                     <span className="chat-chip-name">{c.name}</span>
                   </>
+                )}
+                {c.failed && (
+                  <button type="button" className="chat-chip-busy" onClick={() => retryChip(c)} aria-label={`Send ${c.name} again`}>
+                    <RotateCw size={20} color="var(--foreground)" />
+                  </button>
                 )}
                 {!c.path && !c.failed && <div className="chat-chip-busy">{c.progress === undefined ? <Spinner size={18} color="var(--foreground)" /> : <span className="chat-chip-pct">{Math.round(c.progress * 100)}%</span>}</div>}
                 <button type="button" className="chat-chip-x" onClick={() => removeChip(c)} aria-label={`Remove ${c.name}`} title="Remove">

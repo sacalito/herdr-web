@@ -42,6 +42,7 @@
 .chat-chip.failed { border-color: var(--blocked); }
 .chat-chip-name { flex: 1; min-width: 0; font-weight: 500; font-size: 12.5px; line-height: 1.3; color: var(--foreground); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .chat-chip-busy { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: color-mix(in srgb, var(--chrome) 60%, transparent); }
+button.chat-chip-busy { border: 0; padding: 0; cursor: pointer; }
 .chat-chip-pct { font-weight: 600; font-size: 13px; color: var(--foreground); font-variant-numeric: tabular-nums; }
 .chat-chip-x { position: absolute; top: 3px; right: 3px; width: 20px; height: 20px; display: flex; align-items: center; justify-content: center; border-radius: 10px; background: rgba(0, 0, 0, 0.6); opacity: 0.85; }
 .chat-chip-x:hover { opacity: 1; background: rgba(0, 0, 0, 0.8); }
