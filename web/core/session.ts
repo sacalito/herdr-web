@@ -355,14 +355,29 @@ class Session implements HerdrSession, SessionExtras {
     if (slash) this.feeds.get(address)?.expectSwitch();
     // what the chat typed into the box (input-sync): the box already holds this text = Enter is enough; other text
     // there is cleared first (hc would wait for it as a person's draft)
-    const typed = this.feeds.get(address)?.typed;
+    // a draft write of the chat's input sync still on its way would land after the clear below (2026-12-18: the
+    // first half of a message was in the box, the whole message was typed after it and went out doubled)
+    await this.typing.get(address)?.catch(() => {});
+    const feed = this.feeds.get(address);
+    const typed = feed?.typed;
+    // what the box shows, images included: a stopped message comes back into it with its "[Image #3]"
+    const held = feed?.held;
     if (typed && sameInput(typed, text)) {
       await this.need().call("terminal.keys", { terminal: address, keys: ["enter"] }, { timeoutMs: 30_000 });
       this.feeds.get(address)?.stir();
       this.builder.soon();
       return;
     }
-    if (typed) await this.typeInto(address, [clearKeys(typed)]);
+    const inBox = typed || held;
+    if (inBox && inBox.trim()) {
+      await this.typeInto(address, [clearKeys(inBox)]);
+      // the screen must show the box empty before the message is typed (hc would type it after what is left)
+      for (let i = 0; i < 2; i++) {
+        const left = await this.boxLeft(address);
+        if (!left) break;
+        await this.typeInto(address, [clearKeys(left)]);
+      }
+    }
     // hc waits for the person's draft (up to 60 s) and ~3 s of quiet before it types
     await this.need().call("terminal.send", { terminal: address, text }, { timeoutMs: 120_000 });
     if (slash) this.feeds.get(address)?.expectSwitch();
@@ -640,7 +655,31 @@ class Session implements HerdrSession, SessionExtras {
    * Keys into the input box (chat <-> terminal sync): a normal attach at the terminal's own size, so typing on it
    * changes nothing for the other viewers; pieces a moment apart (one burst would be taken for a paste).
    */
-  async typeInto(address: string, writes: string[]): Promise<void> {
+  /** What the box still shows after a clear ("" or null = empty or not seen), looked at for up to 1.5 s. */
+  private async boxLeft(address: string): Promise<string | null> {
+    for (let i = 0; i < 15; i++) {
+      await new Promise((r) => setTimeout(r, 100));
+      const held = this.feeds.get(address)?.held;
+      if (!held?.trim()) return null;
+    }
+    return this.feeds.get(address)?.held ?? null;
+  }
+
+  /** Writes into one terminal's box go one after the other; send() waits for them (per address). */
+  private typing = new Map<string, Promise<void>>();
+
+  typeInto(address: string, writes: string[]): Promise<void> {
+    const prev = this.typing.get(address) ?? Promise.resolve();
+    const next = prev.catch(() => {}).then(() => this.typeNow(address, writes));
+    this.typing.set(address, next);
+    const done = () => {
+      if (this.typing.get(address) === next) this.typing.delete(address);
+    };
+    next.then(done, done);
+    return next;
+  }
+
+  private async typeNow(address: string, writes: string[]): Promise<void> {
     if (!writes.length) return;
     const hc = this.need();
     const t = this.builder.terminal(address);

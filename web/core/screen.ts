@@ -77,6 +77,16 @@ const PROMPT = /^\s*[❯>](?:[\s\u00a0]|$)/;
  * followed (a folded paste or an image in it).
  */
 export function inputBox(term: XTerm): string | null {
+  const text = inputBoxHeld(term);
+  return text !== null && FOLDED.test(text) ? null : text;
+}
+
+/**
+ * The box's text as drawn, folded pastes and images ("[Image #3] ...") included; null = no box on screen.
+ * Not for syncing (inputBox): only to know the box must be emptied before something else is typed (2026-12-18: a
+ * stopped message with a photo came back into the box, and Clear's "/clear" was typed after it and sent it again).
+ */
+export function inputBoxHeld(term: XTerm): string | null {
   const b = term.buffer.active;
   const row = (y: number) => (b.getLine(b.viewportY + y)?.translateToString(true) ?? "").replace(/\u00a0/g, " ");
   let start = -1;
@@ -105,8 +115,7 @@ export function inputBox(term: XTerm): string | null {
     rows.push(y === start ? s.replace(PROMPT, "").replace(/^ /, "") : s.replace(/^ {2}/, ""));
   }
   if (!closed) return null;
-  const text = joinInputRows(rows, term.cols);
-  return FOLDED.test(text) ? null : text;
+  return joinInputRows(rows, term.cols);
 }
 
 const sane = (cols: unknown, rows: unknown) => typeof cols === "number" && typeof rows === "number" && cols > 0 && rows > 0 && cols * rows <= MAX_CELLS;
@@ -117,6 +126,8 @@ export class ScreenStream {
   text = "";
   /** what is typed in the agent's input box now (inputBox), null = none / cannot be followed */
   input: string | null = null;
+  /** the box's text as drawn, folded pastes and images included (inputBoxHeld), null = no box */
+  boxDrawn: string | null = null;
   /** the stream ended (terminal gone, connection lost, closed here) */
   ended = false;
   private term: XTerm | null = null;
@@ -213,7 +224,8 @@ export class ScreenStream {
       const text = screenText(this.term);
       if (text === this.text) return;
       this.text = text;
-      this.input = inputBox(this.term);
+      this.boxDrawn = inputBoxHeld(this.term);
+      this.input = this.boxDrawn !== null && FOLDED.test(this.boxDrawn) ? null : this.boxDrawn;
       this.onScreen(text);
     }, wait);
   }

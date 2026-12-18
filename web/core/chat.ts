@@ -298,6 +298,8 @@ export class AgentChat implements ChatFeed {
   backfilling = false;
   /** while watched: what is typed in the agent's input box (live screen), null = unknown */
   typed: string | null = null;
+  /** while watched: the box's text as drawn, images and folded pastes included (screen.ts inputBoxHeld) */
+  held: string | null = null;
 
   private listeners = new Set<() => void>();
   /** views on screen now (watch(true)); render subscribers do not count */
@@ -466,6 +468,7 @@ export class AgentChat implements ChatFeed {
     this.activity = null;
     this.partial = null;
     this.typed = null;
+    this.held = null;
     if (was) this.emit();
     this.trim();
   }
@@ -1153,6 +1156,7 @@ export class AgentChat implements ChatFeed {
     const s = this.stream;
     this.stream = null;
     s?.close();
+    this.held = null;
     if (s && this.typed !== null) {
       this.typed = null;
       this.emit();
@@ -1220,6 +1224,7 @@ export class AgentChat implements ChatFeed {
     this.activity = activity;
     this.partial = partial;
     this.typed = typed;
+    this.held = this.streaming ? (this.stream!.boxDrawn ?? null) : null;
     if (changed) this.emit();
   }
 
