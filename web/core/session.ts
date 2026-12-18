@@ -1,4 +1,4 @@
-// Copied verbatim from herdr-app src/core/session.ts at 5772389 (herdr-web: minimal edits marked `// herdr-web:`).
+// Copied verbatim from herdr-app src/core/session.ts at 58fb583 (herdr-web: minimal edits marked `// herdr-web:`).
 // One host: connection, reconnects, the live World, and every HerdrSession call.
 //
 // Error convention with the native SSH module (modules/sacherd-ssh), for `Connect` and the
@@ -368,6 +368,13 @@ class Session implements HerdrSession, SessionExtras {
       this.builder.soon();
       return;
     }
+    // a stopped message that had no answer yet: Claude Code takes it back out of the session and puts it in the box,
+    // as Esc does in the terminal. Plain text comes back into the chat's draft (input-sync); one with an image or a
+    // folded paste cannot (typed = null), so it goes again in front of this one instead of being cleared away
+    // (2026-12-18: a stopped "[Image #8] remove icon" was lost when the next message was sent)
+    const back = this.stopped.get(address);
+    this.stopped.delete(address);
+    if (back && !slash && typed === null && held?.trim()) text = `${back}\n\n${text}`;
     const inBox = typed || held;
     if (inBox && inBox.trim()) {
       await this.typeInto(address, [clearKeys(inBox)]);
@@ -380,6 +387,8 @@ class Session implements HerdrSession, SessionExtras {
     }
     // hc waits for the person's draft (up to 60 s) and ~3 s of quiet before it types
     await this.need().call("terminal.send", { terminal: address, text }, { timeoutMs: 120_000 });
+    if (slash) this.lastSent.delete(address);
+    else this.lastSent.set(address, text);
     if (slash) this.feeds.get(address)?.expectSwitch();
     this.feeds.get(address)?.stir();
     this.builder.soon();
@@ -545,7 +554,13 @@ class Session implements HerdrSession, SessionExtras {
     this.feeds.get(address)?.stir();
   }
 
+  /** The last message send() typed per terminal, and the one a Stop may have put back into the box (send). */
+  private lastSent = new Map<string, string>();
+  private stopped = new Map<string, string>();
+
   async interrupt(address: string): Promise<void> {
+    const last = this.lastSent.get(address);
+    if (last) this.stopped.set(address, last);
     await this.need().call("terminal.interrupt", { terminal: address }, { timeoutMs: 30_000 });
     this.builder.soon();
     this.feeds.get(address)?.stir();
