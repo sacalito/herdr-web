@@ -632,11 +632,11 @@ export const claudeProjectDir = (cwd: string) => cwd.replace(/[^a-zA-Z0-9]/g, "-
  * The context window Claude Code runs a model with. The transcript does not say it (only Claude Code's status
  * line gets `context_window_size`), so it is assumed per model. Used = the LAST answer's input + cache read +
  * cache creation tokens, never a sum over turns.
- * Opus 5.5 = 1M (2026-12-03: 215,942 tokens used, Claude Code's status line said 21%, the app said 54% with the
+ * Opus 5.5 and 5.6 = 1M (2026-12-03: 215,942 tokens used, Claude Code's status line said 21%, the app said 54% with the
  * 400k assumed since 2026-12-02 from one /context reading of 12% at 48k). Unknown models: 200k; more than
  * that used once = a 1M window.
  */
 export function contextWindow(model: string): number {
-  if (/opus-5[-.]5/i.test(model)) return 1_000_000;
+  if (/opus-5[-.][56]/i.test(model)) return 1_000_000;
   return 200_000;
 }
