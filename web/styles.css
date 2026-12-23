@@ -133,7 +133,7 @@ body.resizing-row .term { pointer-events: none; }
 
 /* Tab bar */
 .tabs { height: 42px; flex: none; display: flex; align-items: center; gap: 3px; padding: 0 10px; background: var(--chrome); border-bottom: 1px solid var(--border); }
-.tabs-scroll { flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; gap: 3px; overflow-x: auto; scrollbar-width: none; }
+.tabs-scroll { position: relative; flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; gap: 3px; overflow-x: auto; scrollbar-width: none; }
 .tab { height: 29px; flex: none; display: flex; align-items: center; gap: 7px; padding: 0 10px; border-radius: 7px; font-size: 12.8px; border: 1px solid var(--chrome); background: var(--chrome); color: var(--muted); cursor: pointer; }
 .tab:hover { background: var(--hover); }
 .tab.on { border-color: var(--border); background: var(--raised); color: var(--foreground); }
@@ -200,9 +200,10 @@ body.resizing-row .term { pointer-events: none; }
 .drop-line { position: absolute; left: 0; right: 0; height: 2px; background: var(--accent); }
 .drop-line.above { top: 0; }
 .drop-line.below { bottom: 0; }
-.drop-bar { position: absolute; top: 3px; bottom: 3px; width: 2px; background: var(--accent); }
-.drop-bar.left { left: -2px; }
-.drop-bar.right { right: -2px; }
+/* Tab reorder (components/tab-drag.ts): the dragged tab follows the pointer, the others slide out of its way */
+.tabs-scroll.sorting .tab { transition: transform 130ms ease-out; }
+.tabs-scroll.sorting .tab.lifted { z-index: 2; background: var(--raised); border-color: var(--border); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35); transition: none; }
+@media (prefers-reduced-motion: reduce) { .tabs-scroll.sorting .tab { transition: none; } }
 .pane-head.swap { cursor: grab; }
 .pane.swap-target { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
 

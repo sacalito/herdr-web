@@ -20,9 +20,8 @@ import { Editable, ProgramIcon, Spinner, StatusMark } from "./bits.tsx";
 import { liveTerminals, loadMoreHistory, Terminal } from "./Terminal.tsx";
 import { fromDrop, fromPaste, type Item, quote, send } from "../upload.ts";
 import { PATH_DRAG } from "./Files.tsx";
+import { useTabDrag } from "./tab-drag.ts";
 import { NAME } from "../name.ts";
-
-const TAB_DRAG = "application/x-herdr-tab";
 
 // -- Chat | Terminal per pane (chat mode)
 // A pane shows the view it was left on (web/chat/prefs.ts paneViews, kept per chatKey = host + address, across
@@ -114,41 +113,21 @@ async function closeTab(space: Space, t: Tab) {
 }
 
 export function TabBar({ space, active, onSelect, onMenu, files, onFiles, folder }: { space?: Space; active?: Tab; onSelect: (id: string) => void; onMenu: () => void; files: boolean; onFiles: () => void; /** the focused pane's folder (New agent starts there) */ folder?: string }) {
-  const [drag, setDrag] = useState<string | null>(null);
-  const [over, setOver] = useState<string | null>(null);
-  const tabs = space?.tabs ?? [];
+  const sort = useTabDrag(space?.id, space?.tabs ?? [], (id, to) => herdrDo("tab.move", { id, to }));
   return (
     <div className="tabs">
       <button className="icon-btn menu-btn" title="Spaces and agents" onClick={onMenu}><Menu size={17} /></button>
-      <div className="tabs-scroll">
-        {tabs.map((t, i) => {
+      <div ref={sort.strip} className={`tabs-scroll${sort.dragged ? " sorting" : ""}`}>
+        {sort.tabs.map((t, i) => {
           const on = t.id === active?.id;
-          const from = tabs.findIndex((x) => x.id === drag);
           return (
             <div
               key={t.id}
-              className={`tab${on ? " on" : ""}${drag === t.id ? " dragging" : ""}`}
+              className={`tab${on ? " on" : ""}${sort.dragged === t.id ? " lifted" : ""}`}
+              style={sort.style(i)}
               onClick={() => onSelect(t.id)}
-              draggable
-              onDragStart={(e) => {
-                e.dataTransfer.setData(TAB_DRAG, t.id);
-                e.dataTransfer.effectAllowed = "move";
-                setDrag(t.id);
-              }}
-              onDragEnd={() => (setDrag(null), setOver(null))}
-              onDragOver={(e) => {
-                if (!drag) return;
-                e.preventDefault();
-                setOver(t.id);
-              }}
-              onDrop={(e) => {
-                e.preventDefault();
-                if (drag && drag !== t.id) herdrDo("tab.move", { id: drag, to: t.id });
-                setDrag(null);
-                setOver(null);
-              }}
+              onPointerDown={(e) => sort.press(e, t.id)}
             >
-              {drag && over === t.id && drag !== t.id && <div className={`drop-bar ${from < i ? "right" : "left"}`} />}
               <ProgramIcon program={t.program} size={14} />
               <Editable className="tab-name truncate" value={t.name} onSave={(name) => herdrDo("tab.rename", { id: t.id, name })} />
               {t.status === "working" && <Spinner className="st st-spin" />}
