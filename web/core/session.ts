@@ -1,4 +1,4 @@
-// Copied verbatim from herdr-app src/core/session.ts at 58fb583 (herdr-web: minimal edits marked `// herdr-web:`).
+// Copied verbatim from herdr-app src/core/session.ts at the 2026-12-22 send-now change (herdr-web: minimal edits marked `// herdr-web:`).
 // One host: connection, reconnects, the live World, and every HerdrSession call.
 //
 // Error convention with the native SSH module (modules/sacherd-ssh), for `Connect` and the
@@ -26,12 +26,13 @@ import type {
   TermStream,
   World,
 } from "./contract";
-import { HcClient, HcError, type Channel } from "./hc";
-import { WorldBuilder, EMPTY_WORLD, machineOf, programOf } from "./world-builder";
+import { HcClient, HcError, SUBMIT, unsent, type Channel } from "./hc";
+import { WorldBuilder, EMPTY_WORLD, machineOf, programOf, type HcTerminal } from "./world-builder";
 import { runLayout } from "./layout";
 import { AgentChat, Limiter, type ChatStore } from "./chat";
 import { b64text, base64Encode, utf8Encode } from "./bytes";
-import { clearKeys, sameInput } from "./input";
+import { Box } from "./box";
+import { FOLDED, boxEdit, sameInput } from "./input";
 import { LIST_SESSIONS, MAX_SESSIONS, isSessionId, parseSessions } from "./sessions";
 import * as files from "./files";
 import { listCommands, mergeHits, registerPushDoc, searchMachine, searchMessages, startAgent, unregisterPushDoc, type Program } from "./extras";
@@ -44,6 +45,8 @@ const PUT_MAX = 8 * 1024 * 1024;
 export const DIAL_TIMEOUT_MS = 20_000;
 /** a liveness check (wake, a timed-out call, silent events) waits this long for hc */
 const PING_MS = 3_000;
+/** bytes received this recently = the link is alive, no ping before a message */
+const FRESH_MS = 2_000;
 /** events.subscribe sends a heartbeat every 15 s: this much silence makes the link suspect */
 const EVENTS_SILENT_MS = 40_000;
 const WATCHDOG_MS = 10_000;
@@ -294,7 +297,7 @@ class Session implements HerdrSession, SessionExtras {
 
   /** The shared feed of an address (made when missing). close() on what this returns only drops its own subscriptions. */
   chat(address: string): ChatFeed {
-    return new FeedView(this.feed(address));
+    return new FeedView(this.feed(address), () => this.live());
   }
 
   private feed(address: string): AgentChat {
@@ -348,52 +351,114 @@ class Session implements HerdrSession, SessionExtras {
     }, 0);
   }
 
-  async send(address: string, text: string): Promise<boolean> {
+  /** The link, proven alive before anything is typed: bytes just came, or it answers a ping now. Else redial at once. */
+  private async live(): Promise<HcClient> {
+    const hc = this.need();
+    if (Date.now() - hc.lastRx < FRESH_MS || (await hc.ping(PING_MS))) return hc;
+    if (this.hc === hc) this.redialNow("no answer before a message");
+    throw new HcError("unsent", "not connected to herdr-core");
+  }
+
+  /** The agent's box read now over the link as it is now (box.ts), for as long as `fn` runs; null = not Claude Code. */
+  private async withBox<T>(address: string, fn: (box: Box | null, hc: HcClient) => Promise<T>): Promise<T> {
+    const hc = await this.live();
+    // not listed yet (just connected): asked for; hc refuses when it is gone
+    const t = this.builder.terminal(address) ?? (await hc.call<HcTerminal>("terminal.get", { terminal: address }));
+    if (programOf(t)?.key !== "claude") return fn(null, hc);
+    const box = await Box.open(hc, address, t);
+    try {
+      return await fn(box, hc);
+    } finally {
+      box.close();
+    }
+  }
+
+  /** What goes into one terminal's box goes one after the other: a draft's keys never land in a message (per address). */
+  private turns = new Map<string, Promise<unknown>>();
+
+  private inTurn<T>(address: string, fn: () => Promise<T>): Promise<T> {
+    const next = (this.turns.get(address) ?? Promise.resolve()).then(fn, fn);
+    this.turns.set(address, next);
+    const done = () => {
+      if (this.turns.get(address) === next) this.turns.delete(address);
+    };
+    next.then(done, done);
+    return next;
+  }
+
+  private taken = new Map<string, number>();
+
+  boxTaken(address: string): number {
+    return this.taken.get(address) ?? 0;
+  }
+
+  /** Empties the box for a message or a key of ours; said first, so the emptied box is not read as "the person cleared it". */
+  private takeBox(address: string, box: Box): Promise<void> {
+    this.taken.set(address, this.boxTaken(address) + 1);
+    return box.empty();
+  }
+
+  send(address: string, text: string): Promise<boolean> {
     // a slash command (/clear, /new, /resume, /compact...) may switch the agent to another session file:
     // its feed reads every 500 ms until it did (or 10 s)
     const slash = text.trimStart().startsWith("/");
     if (slash) this.feeds.get(address)?.expectSwitch();
-    // what the chat typed into the box (input-sync): the box already holds this text = Enter is enough; other text
-    // there is cleared first (hc would wait for it as a person's draft)
-    // a draft write of the chat's input sync still on its way would land after the clear below (2026-12-18: the
-    // first half of a message was in the box, the whole message was typed after it and went out doubled)
-    await this.typing.get(address)?.catch(() => {});
-    const feed = this.feeds.get(address);
-    const typed = feed?.typed;
-    // what the box shows, images included: a stopped message comes back into it with its "[Image #3]"
-    const held = feed?.held;
-    if (typed && sameInput(typed, text)) {
-      await this.need().call("terminal.keys", { terminal: address, keys: ["enter"] }, { timeoutMs: 30_000 });
+    return this.inTurn(address, async () => {
+      // the link the box was read on: a newer one knows nothing of that box
+      const { typed, hc } = await unsent(this.withBox(address, async (box, link) => ({ typed: await this.makeRoom(address, box, text, slash), hc: link })));
+      if (!hc.alive) throw new HcError("unsent", "not connected to herdr-core");
+      const back = slash || typed ? undefined : this.back.get(address);
+      this.back.delete(address);
+      if (back) text = `${back}\n\n${text}`;
+      try {
+        if (typed) await hc.call("terminal.keys", { terminal: address, keys: ["enter"] }, { ...SUBMIT, timeoutMs: 30_000 });
+        else await hc.call("terminal.send", { terminal: address, text }, SUBMIT);
+      } catch (e) {
+        // it may have arrived: the transcript then has both as one
+        throw back && e instanceof Error ? Object.assign(e, { joined: true }) : e;
+      }
+      if (slash) this.lastSent.delete(address);
+      else if (!typed) this.lastSent.set(address, text);
+      if (slash) this.feeds.get(address)?.expectSwitch();
       this.feeds.get(address)?.stir();
       this.builder.soon();
-      return false;
-    }
+      return !!back;
+    });
+  }
+
+  /**
+   * Before a message: true = the box already holds exactly this text (the chat's draft, input-sync), Enter is enough;
+   * else the box is seen empty when this resolves, since hc types after what is left in it.
+   */
+  private async makeRoom(address: string, box: Box | null, text: string, slash: boolean): Promise<boolean> {
+    if (!box) return false;
+    const held = await box.read();
+    if (held === null) throw new HcError("box", "the agent's input box is not on its screen");
+    const stopped = this.stopped.get(address);
+    this.stopped.delete(address);
+    if (held && held === text.trimEnd()) return true;
     // a stopped message that had no answer yet: Claude Code takes it back out of the session and puts it in the box,
     // as Esc does in the terminal. Plain text comes back into the chat's draft (input-sync); one with an image or a
-    // folded paste cannot (typed = null), so it goes again in front of this one instead of being cleared away
+    // folded paste cannot, so it goes again in front of this one instead of being cleared away
     // (2026-12-18: a stopped "[Image #8] remove icon" was lost when the next message was sent)
-    const back = this.stopped.get(address);
-    this.stopped.delete(address);
-    const joined = !!(back && !slash && typed === null && held?.trim());
-    if (joined) text = `${back}\n\n${text}`;
-    const inBox = typed || held;
-    if (inBox && inBox.trim()) {
-      await this.typeInto(address, [clearKeys(inBox)]);
-      // the screen must show the box empty before the message is typed (hc would type it after what is left)
-      for (let i = 0; i < 2; i++) {
-        const left = await this.boxLeft(address);
-        if (!left) break;
-        await this.typeInto(address, [clearKeys(left)]);
-      }
-    }
-    // hc waits for the person's draft (up to 60 s) and ~3 s of quiet before it types
-    await this.need().call("terminal.send", { terminal: address, text }, { timeoutMs: 120_000 });
-    if (slash) this.lastSent.delete(address);
-    else this.lastSent.set(address, text);
-    if (slash) this.feeds.get(address)?.expectSwitch();
-    this.feeds.get(address)?.stir();
-    this.builder.soon();
-    return joined;
+    if (stopped && !slash && FOLDED.test(held)) this.back.set(address, stopped);
+    if (held.trim()) await this.takeBox(address, box);
+    return false;
+  }
+
+  sendQueued(address: string): Promise<void> {
+    return this.inTurn(address, async () => {
+      await this.withBox(address, async (box, hc) => {
+        if (box) await this.takeBox(address, box);
+        await hc.call("terminal.keys", { terminal: address, keys: ["ctrl+enter"] }, { ...SUBMIT, timeoutMs: 30_000 });
+      });
+      this.feeds.get(address)?.stir();
+      this.builder.soon();
+    });
+  }
+
+  look(address: string): Promise<{ text: string; box?: string | null }> {
+    return this.withBox(address, async (box) => (box ? { box: await box.read(), text: box.text } : { text: "" }));
   }
 
   async sessions(address: string): Promise<PastSession[]> {
@@ -559,6 +624,8 @@ class Session implements HerdrSession, SessionExtras {
   /** The last message send() typed per terminal, and the one a Stop may have put back into the box (send). */
   private lastSent = new Map<string, string>();
   private stopped = new Map<string, string>();
+  /** a stopped one taken out of the box by send(): it goes in front of the next message */
+  private back = new Map<string, string>();
 
   async interrupt(address: string): Promise<void> {
     const last = this.lastSent.get(address);
@@ -668,50 +735,16 @@ class Session implements HerdrSession, SessionExtras {
     };
   }
 
-  /**
-   * Keys into the input box (chat <-> terminal sync): a normal attach at the terminal's own size, so typing on it
-   * changes nothing for the other viewers; pieces a moment apart (one burst would be taken for a paste).
-   */
-  /** What the box still shows after a clear ("" or null = empty or not seen), looked at for up to 1.5 s. */
-  private async boxLeft(address: string): Promise<string | null> {
-    for (let i = 0; i < 15; i++) {
-      await new Promise((r) => setTimeout(r, 100));
-      const held = this.feeds.get(address)?.held;
-      if (!held?.trim()) return null;
-    }
-    return this.feeds.get(address)?.held ?? null;
-  }
-
-  /** Writes into one terminal's box go one after the other; send() waits for them (per address). */
-  private typing = new Map<string, Promise<void>>();
-
-  typeInto(address: string, writes: string[]): Promise<void> {
-    const prev = this.typing.get(address) ?? Promise.resolve();
-    const next = prev.catch(() => {}).then(() => this.typeNow(address, writes));
-    this.typing.set(address, next);
-    const done = () => {
-      if (this.typing.get(address) === next) this.typing.delete(address);
-    };
-    next.then(done, done);
-    return next;
-  }
-
-  private async typeNow(address: string, writes: string[]): Promise<void> {
-    if (!writes.length) return;
-    const hc = this.need();
-    const t = this.builder.terminal(address);
-    if (!t?.cols || !t.rows) throw new Error("terminal size unknown");
-    const { channel } = await hc.open("terminal.attach", { terminal: address, cols: t.cols, rows: t.rows, history: 0 }, { onData: () => {}, onClose: () => {} });
-    try {
-      for (let i = 0; i < writes.length; i++) {
-        if (i) await new Promise((r) => setTimeout(r, 40));
-        channel.write(utf8Encode(writes[i]!));
-      }
-      // the last piece reaches the terminal before the attach goes
-      await new Promise((r) => setTimeout(r, 60));
-    } finally {
-      channel.close();
-    }
+  typeInto(address: string, text: string, was: string): Promise<void> {
+    return this.inTurn(address, () =>
+      this.withBox(address, async (box) => {
+        const held = (await box?.read()) ?? null;
+        if (!box || held === null || FOLDED.test(held)) throw new HcError("box", "the agent's input box cannot be followed");
+        const writes = boxEdit(held, was, text);
+        if (writes.length) await box.type(writes);
+        if (!(await box.shows((h) => sameInput(h, text)))) throw new HcError("box", "the agent's input box does not show what was typed");
+      }),
+    );
   }
 
   async machineAdd(target: string, name?: string): Promise<void> {
@@ -782,7 +815,11 @@ class FeedView implements ChatFeed {
   private subs = new Set<() => void>();
   /** this view's watch on the feed (null: not watching) */
   private unwatch: (() => void) | null = null;
-  constructor(private feed: AgentChat) {}
+  constructor(
+    private feed: AgentChat,
+    /** the link, checked before an answer is typed */
+    private live: () => Promise<unknown>,
+  ) {}
   get messages() {
     return this.feed.messages;
   }
@@ -813,7 +850,11 @@ class FeedView implements ChatFeed {
   get readError() {
     return this.feed.readError;
   }
-  choose(index: number | null, text?: string) {
+  get freshAt() {
+    return this.feed.freshAt;
+  }
+  async choose(index: number | null, text?: string) {
+    await this.live();
     return this.feed.choose(index, text);
   }
   /** extra (not in the contract yet): older messages still loading in the background */

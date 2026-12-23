@@ -1,4 +1,4 @@
-// Copied verbatim from herdr-app src/core/prompt.ts at 5772389 (herdr-web: minimal edits marked `// herdr-web:`).
+// Copied verbatim from herdr-app src/core/prompt.ts at the 2026-12-22 send-now change (herdr-web: minimal edits marked `// herdr-web:`).
 // What a blocked agent is asking, read from its screen (terminal.read). Pure, so tests use synthetic screens.
 //
 // Claude Code and Codex both draw a numbered menu under a question:
@@ -279,6 +279,29 @@ export function parsePartial(screen: string): string | null {
   if (body.some((l) => RESULT.test("  " + l) && /^⎿/.test(l.trim()))) return null;
   const text = body.join("\n").trim();
   return text || null;
+}
+
+/**
+ * The messages waiting in Claude Code's queue, as its screen shows them (rows joined with a space; "" = one is
+ * queued, its text cannot be read):
+ *
+ *   ❯ the message, its next rows
+ *     indented
+ *     ⎿  Queued · ctrl+enter to send now
+ */
+export function parseQueued(screen: string): string[] {
+  const lines = screen.split("\n").map((l) => l.replace(/\u00a0/g, " "));
+  const mark = /^\s*⎿\s+Queued\b/;
+  return lines.flatMap((l, i) => {
+    if (!mark.test(l)) return [];
+    const rows: string[] = [];
+    for (let j = i - 1; j >= 0 && !mark.test(lines[j]!) && !/^\s*─{3,}/.test(lines[j]!); j--) {
+      const start = /^\s*❯(?:\s+(.*))?$/.exec(lines[j]!);
+      rows.unshift((start ? (start[1] ?? "") : lines[j]!).trim());
+      if (start) return [rows.join(" ").trim()];
+    }
+    return [""];
+  });
 }
 
 /** Whitespace-free form, to tell whether a screen preview is already in the transcript. */

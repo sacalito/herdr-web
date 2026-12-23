@@ -15,7 +15,7 @@
 //   (the core's ChatStore is synchronous), written in the background;
 // - the session snapshot (world + agents' last messages): same db, painted at once on the next load, saved 4 s
 //   after a change and on pagehide / visibilitychange=hidden (session.flush() too);
-// - session.wake() on focus / online / visibilitychange=visible (a dead link redials at once).
+// - session.wake() on focus / online / visibilitychange=visible (a dead link redials at once), and the outbox goes on.
 import { useSyncExternalStore } from "react";
 import { Terminal } from "@xterm/headless";
 import { createSession } from "../core";
@@ -150,7 +150,11 @@ function keepUp(s: HerdrSession) {
     if (timer) return;
     timer = setTimeout(now, SNAPSHOT_DEBOUNCE_MS);
   });
-  const wake = () => s.wake();
+  const wake = () => {
+    s.wake();
+    // what may have arrived before the tab was left is looked for now
+    resumeOutbox(WEB_PROFILE_ID, s);
+  };
   window.addEventListener("pagehide", now);
   window.addEventListener("focus", wake);
   window.addEventListener("online", wake);

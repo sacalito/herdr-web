@@ -1,4 +1,4 @@
-// Ported from herdr-app src/ui/chat/Composer.tsx at 5772389 (same export and props), DOM version.
+// Ported from herdr-app src/ui/chat/Composer.tsx at the 2026-12-22 send-now change (same export and props), DOM version.
 // The message box: multiline text, Send, Stop while the agent works, attachments, and the helpers around
 // typing: the slash menu (built-ins + the agent's own commands and skills), @file completion from its folder,
 // the prompt history and saved snippets.
@@ -401,7 +401,7 @@ export function Composer({ session, feed, address, chatKey, working, promptOpen,
     clear();
     const command = paths.length || promptOpen ? null : slashCommand(body);
     if (command) runCommand(command, body);
-    else void sendMessage(session, feed, chatKey, body, { busy: working, viaPrompt: promptOpen, words });
+    else void sendMessage(session, chatKey, body, { busy: working, viaPrompt: promptOpen, words });
     onSent?.();
   };
 
@@ -424,7 +424,7 @@ export function Composer({ session, feed, address, chatKey, working, promptOpen,
     } catch (e) {
       toast(`Stop: ${e instanceof Error ? e.message : String(e)}`);
     }
-    void sendMessage(session, feed, chatKey, body, { busy: false, words });
+    void sendMessage(session, chatKey, body, { busy: false, words });
   };
 
   // -- suggestions: "/" = built-ins + the agent's commands and skills; "@" = files in its folder

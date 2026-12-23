@@ -1,4 +1,4 @@
-// Copied verbatim from herdr-app src/core/screen.ts at 5772389 (herdr-web: minimal edits marked `// herdr-web:`).
+// Copied verbatim from herdr-app src/core/screen.ts at the 2026-12-22 send-now change (herdr-web: minimal edits marked `// herdr-web:`).
 // A live copy of an agent's screen (item 6 of the hardening plan): `terminal.attach` with `observe: true`
 // (watch only: it never types and never resizes the terminal) and `resize_notifications: true`, the
 // bytes fed into a headless xterm.js (@xterm/headless: pure JS, no DOM). The screen's text is handed
@@ -182,6 +182,11 @@ export class ScreenStream {
     return s;
   }
 
+  /** the terminal's size as drawn here */
+  get size() {
+    return { cols: this.term?.cols ?? 0, rows: this.term?.rows ?? 0 };
+  }
+
   onEnd(cb: (why: string) => void) {
     if (this.ended) cb("ended");
     else this.endCbs.push(cb);
@@ -222,9 +227,11 @@ export class ScreenStream {
       if (this.ended || !this.term) return;
       this.lastAt = Date.now();
       const text = screenText(this.term);
-      if (text === this.text) return;
+      const drawn = inputBoxHeld(this.term);
+      // the box too: ghost text typed for real reads the same, only no longer dim
+      if (text === this.text && drawn === this.boxDrawn) return;
       this.text = text;
-      this.boxDrawn = inputBoxHeld(this.term);
+      this.boxDrawn = drawn;
       this.input = this.boxDrawn !== null && FOLDED.test(this.boxDrawn) ? null : this.boxDrawn;
       this.onScreen(text);
     }, wait);

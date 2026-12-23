@@ -1,4 +1,4 @@
-// Copied verbatim from herdr-app src/core/input.ts at 5772389 (herdr-web: minimal edits marked `// herdr-web:`).
+// Copied verbatim from herdr-app src/core/input.ts at the 2026-12-22 send-now change (herdr-web: minimal edits marked `// herdr-web:`).
 // The agent's input box, both ways (chat <-> terminal sync, src/ui/chat/input-sync.ts).
 // Read: Claude Code's box is a rule line, "❯ " + what is typed (word-wrapped, continuation rows indented 2), a rule
 // line. Its placeholder ("Try ...") and autocomplete ghost text are dim: left out (screen.ts inputBox). Wrapped rows
@@ -62,6 +62,29 @@ export function clearKeys(cur: string): string {
   // Ctrl+U empties one screen row of a wrapped line, not the whole line: one pair per ~20 characters is plenty
   const rows = cur.split("\n").length + Math.ceil(cur.length / 20);
   return (CTRL_U + BS).repeat(Math.min(400, rows + 1)) + CTRL_U;
+}
+
+/**
+ * The writes that make a box seen holding `held` now hold `next`. `was` = the exact text put there last (the screen
+ * loses spaces): built on only when the screen agrees with it, else the box is cleared and all of it typed.
+ */
+export function boxEdit(held: string, was: string, next: string): string[] {
+  if (sameInput(held, was)) return inputEdit(was, next);
+  if (sameInput(held, next)) return [];
+  return [...(held.trim() ? [clearKeys(held)] : []), ...inputEdit("", next)];
+}
+
+/**
+ * The live screen shows `box`: does it become the chat's draft? `synced` = the last text both sides were known to
+ * hold; `shown` = this screen has shown it since (until then it is behind our own write).
+ * - same: both hold the same
+ * - keep: the draft stays (the box never had all of it, the screen is behind, or the chat just opened on an empty box)
+ * - take: the draft was in the box as it is, so somebody changed it in the terminal
+ */
+export function fromBox(box: string, draft: string, synced: string, shown: boolean, first: boolean): "same" | "keep" | "take" {
+  if (sameInput(box, draft)) return "same";
+  if (!shown || !sameInput(draft, synced) || sameInput(box, synced)) return "keep";
+  return first && !box.trim() ? "keep" : "take";
 }
 
 /**

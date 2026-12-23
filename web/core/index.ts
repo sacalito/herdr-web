@@ -1,4 +1,4 @@
-// Copied verbatim from herdr-app src/core/index.ts at 5772389 (herdr-web: minimal edits marked `// herdr-web:`).
+// Copied verbatim from herdr-app src/core/index.ts at the 2026-12-22 send-now change (herdr-web: minimal edits marked `// herdr-web:`).
 // herdr-core client: everything the UI needs from src/core.
 export { createSession, isFatal, BACKOFF_MS, DIAL_TIMEOUT_MS, type SessionExtras, type SessionOptions } from "./session";
 export { HcClient, HcError, FRAME, FrameReader, frame } from "./hc";
@@ -8,6 +8,6 @@ export { AgentChat, Limiter, applySubagents, CHAT_COPY_VERSION, type ChatCopy, t
 export { startAgent, registerPushDoc, unregisterPushDoc, PUSH_DOC, builtinCommands, parseSearch, parseCommands } from "./extras";
 export { Transcript, toolSummary, parseLines, claudeProjectDir } from "./transcript";
 export { parsePrompt } from "./prompt";
-export { inputEdit, sameInput, typable } from "./input";
+export { fromBox, inputEdit, sameInput, typable } from "./input";
 export { base64Decode, base64Encode, utf8Decode, utf8Encode, Utf8Stream } from "./bytes";
 export type * from "./contract";

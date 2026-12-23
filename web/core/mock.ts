@@ -1,4 +1,4 @@
-// Copied verbatim from herdr-app src/core/mock.ts at 5772389 (herdr-web: minimal edits marked `// herdr-web:`).
+// Copied verbatim from herdr-app src/core/mock.ts at the 2026-12-22 send-now change (herdr-web: minimal edits marked `// herdr-web:`).
 // A fake HerdrSession with demo data: what "Try the demo" opens (and what app reviewers see).
 // Nothing here talks to a network. Names are made up (server-1, laptop, api, web...).
 // It behaves: agents stream, a blocked agent waits on a choice, send/interrupt/keys answer,
@@ -64,6 +64,9 @@ class MockFeed implements ChatFeed {
   todos: TodoItem[] | null = null;
   partial: string | null = null;
   readError: string | null = null;
+  get freshAt() {
+    return this.loading ? 0 : Date.now();
+  }
   /** the session answers a choice (it knows the agent) */
   onChoose: (index: number | null, text?: string) => Promise<void> = async () => {};
   choose(index: number | null, text?: string) {
@@ -842,6 +845,15 @@ export class MockSession implements HerdrSession {
         this.streams.set(address, stop);
       });
     });
+  }
+
+  async look(address: string) {
+    const agent = this.panes.get(address)?.program.key === "claude";
+    return agent ? { text: "", box: "" } : { text: "" };
+  }
+
+  async sendQueued(): Promise<void> {
+    await wait(60);
   }
 
   async keys(address: string, keys: string[]): Promise<void> {

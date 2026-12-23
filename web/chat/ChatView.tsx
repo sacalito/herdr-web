@@ -1,4 +1,4 @@
-// Ported from herdr-app src/ui/chat/ChatView.tsx at 5772389 (same export and props), DOM version.
+// Ported from herdr-app src/ui/chat/ChatView.tsx at the 2026-12-22 send-now change (same export and props), DOM version.
 // The chat with one agent, like a chat app: its transcript (ChatFeed), newest at the bottom.
 // It follows new output while you are at the bottom and stays put when you scroll up ("jump to latest" brings
 // you back); older messages load when you reach the top; a blocked agent's question sits above the message box.
@@ -24,6 +24,7 @@ import { splitKey } from "./key";
 import { Markdown } from "./Markdown";
 import { Message, OutBubble } from "./Message";
 import { MetaBar } from "./MetaBar";
+import { toast } from "./overlay";
 import { PromptCard } from "./PromptCard";
 import { ResumeSheet } from "./ResumeSheet";
 import { SelectText } from "./SelectText";
@@ -104,12 +105,23 @@ const sameRow = (a: { row: Row; now: number }, b: { row: Row; now: number }) => 
   return a.row.message === r.message && a.row.divider === r.divider && a.row.gap === r.gap && a.row.found === r.found;
 };
 
+/** A message on its way, with what can be done about it. */
+function OutRow({ out, now }: { out: Out; now: number }) {
+  const { session, address, key } = useChat()!;
+  const online = useSyncExternalStore(
+    useCallback((fn: () => void) => session.subscribe(fn), [session]),
+    () => session.state.kind === "connected",
+    () => false,
+  );
+  const sendNow = () => session.sendQueued(address).catch((e) => toast(`Send now: ${e instanceof Error ? e.message : String(e)}`));
+  return <OutBubble out={out} now={now} online={online} onRetry={() => void retryOut(session, key, out.id)} onDrop={() => dropOut(key, out.id)} onPush={sendNow} />;
+}
+
 const RowView = memo(function RowView({ row, now }: { row: Row; now: number }) {
-  const chat = useChat();
   if (row.kind === "out")
     return (
       <div className="chat-item chat-gap-live" data-row={row.key}>
-        <OutBubble out={row.out} now={now} onRetry={() => chat && void retryOut(chat.session, chat.key, row.out.id)} onDrop={() => chat && dropOut(chat.key, row.out.id)} />
+        <OutRow out={row.out} now={now} />
       </div>
     );
   return (

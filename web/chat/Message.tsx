@@ -1,4 +1,4 @@
-// Ported from herdr-app src/ui/chat/Message.tsx at 5772389 (same exports: messageText, OutBubble, Message), DOM.
+// Ported from herdr-app src/ui/chat/Message.tsx at the 2026-12-22 send-now change (same exports: messageText, OutBubble, Message), DOM.
 // One chat message: user bubbles on the right, the assistant's text across the width (markdown), thinking folded,
 // tool calls as rows, images as thumbnails. Message actions (copy, select text, copy as Markdown, share, quote,
 // send again) open on a long press (touch) or a right-click (desktop; with text selected inside the message the
@@ -85,7 +85,7 @@ function useActions(m: ChatMessage) {
           setDraft(chat.key, `${now ? `${now.trimEnd()}\n\n` : ""}${quoted}\n\n`);
         },
       });
-      if (m.role === "user") actions.push({ label: "Send this prompt again", icon: RotateCcw, onPress: () => void sendMessage(chat.session, chat.feed, chat.key, body) });
+      if (m.role === "user") actions.push({ label: "Send this prompt again", icon: RotateCcw, onPress: () => void sendMessage(chat.session, chat.key, body) });
     }
     sheet({
       title: m.role === "user" ? "Your message" : "The agent's answer",
@@ -139,19 +139,20 @@ function usePressMenu(open: () => void) {
 }
 
 /** What a message on its way says under it, and what can be done with it. */
-function outStatus(out: Out, now: number): { label: string; busy?: boolean; alert?: "bad" | "warn"; action?: string; canDrop?: boolean } {
-  if (out.checking) return { label: "Checking the chat…", busy: true };
+function outStatus(out: Out, now: number, online: boolean): { label: string; busy?: boolean; alert?: "bad" | "warn"; action?: string; canDrop?: boolean; canPush?: boolean } {
   switch (out.state) {
     case "sending":
       return { label: now - (out.sentAt ?? out.time) > 5000 ? "Still sending…" : "Sending…", busy: true };
     case "queued":
-      return { label: "Queued: it reads this when the turn ends", canDrop: true };
+      return { label: "Queued: it reads this when the turn ends", canDrop: true, canPush: true };
     case "sent":
       return { label: "Sent", canDrop: true };
     case "waiting":
       // never sent by itself after 10 minutes: the agent may have moved on
-      return stale(out, now) ? { label: "Not sent yet", alert: "warn", action: "Send now", canDrop: true } : { label: "Waiting for the connection", canDrop: true };
+      return stale(out, now) ? { label: "Not sent yet", alert: "warn", action: "Send now", canDrop: true } : { label: !online ? "Waiting for the connection" : out.error ? `Waiting: ${out.error}` : "Waiting to be sent", canDrop: true };
     case "unsure":
+      // it settles by itself (outbox-logic.ts verdict); the person is only asked when it cannot
+      if (!out.ask) return online ? { label: "Checking if it arrived…", busy: true, canDrop: true } : { label: "Waiting for the connection", canDrop: true };
       return { label: out.error ? `May not have arrived. ${out.error}` : "May not have arrived", alert: "warn", action: "Send again", canDrop: true };
     case "failed":
       return { label: `Not sent${out.error ? `: ${out.error}` : ""}`, alert: "bad", action: "Retry", canDrop: true };
@@ -159,8 +160,8 @@ function outStatus(out: Out, now: number): { label: string; busy?: boolean; aler
 }
 
 /** A message that was just sent and is not in the transcript yet, with where it is. */
-export const OutBubble = memo(function OutBubble({ out, now, onRetry, onDrop }: { out: Out; now: number; onRetry: () => void; onDrop: () => void }) {
-  const st = outStatus(out, now);
+export const OutBubble = memo(function OutBubble({ out, now, online, onRetry, onDrop, onPush }: { out: Out; now: number; /** the host is connected */ online: boolean; onRetry: () => void; onDrop: () => void; /** queued: ctrl+enter, like the terminal */ onPush?: () => void }) {
+  const st = outStatus(out, now, online);
   return (
     <div className="chat-user">
       <div className={`chat-bubble chat-out${st.alert ? ` ${st.alert}` : ""}`}>
@@ -174,7 +175,13 @@ export const OutBubble = memo(function OutBubble({ out, now, onRetry, onDrop }: 
             {st.action}
           </button>
         )}
-        {st.canDrop && !st.busy && (
+        {/* Claude Code's ctrl+enter: the queued message is read now (ctrl+b left it queued, 2026-12-22) */}
+        {st.canPush && !!onPush && (
+          <button type="button" className="chat-out-action accent" onClick={onPush} aria-label="Send it now: ctrl+enter, the agent reads it without waiting for the turn to end">
+            Send now
+          </button>
+        )}
+        {st.canDrop && (
           <button type="button" className="chat-out-action" onClick={onDrop} aria-label="Delete this message">
             Delete
           </button>

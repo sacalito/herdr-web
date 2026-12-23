@@ -1,16 +1,17 @@
-// Ported from herdr-app src/ui/chat/store.ts at 5772389 (same API). herdr-web: storage is localStorage
-// (./storage.ts, keys `herdr-web.chat.*`: prompts.<profile>.<address>, snippets, searching); the old per-address
-// history move is left out (nothing to move here); the in-chat search state is kept across reloads.
+// Ported from herdr-app src/ui/chat/store.ts at the 2026-12-22 send-now change (same API).
+// herdr-web: storage is localStorage (./storage.ts, keys `herdr-web.chat.*`: prompts.<profile>.<address>, snippets,
+// searching); the old per-address history move is left out (nothing to move here); the in-chat search state is kept
+// across reloads.
 // What the chat keeps per agent outside React, so it survives leaving the screen. Everything per agent is
 // keyed by chatKey(profile id, address) (key.ts): attachment chips, the outbox (messages sent but not yet in
 // the transcript, saved on the phone per host), the prompt history (last 50, saved on the phone) and the
 // saved snippets (saved on the phone, shared by every agent).
 import { useSyncExternalStore } from "react";
-import type { ChatFeed, ChatMessage, HerdrSession } from "../core/contract";
+import type { ChatMessage, HerdrSession } from "../core/contract";
 import { getJson, getJsonNow, setJson, setJsonNow } from "./storage"; // herdr-web: localStorage
 import { chatKey, splitKey, type ChatKey } from "./key";
-import { failureOf, matches, revive, settle, stale, type Out, type OutState } from "./outbox-logic";
-import { readOutbox, writeOutbox, type SavedOutbox } from "./outbox-file";
+import { RETRY_MS, failureOf, holds, mayStillLand, nextOut, revive, settle, verdict, type Out, type OutState } from "./outbox-logic";
+import { adoptOutboxes, readOutbox, writeOutbox, type SavedOutbox } from "./outbox-file";
 
 export type { Out, OutState };
 
@@ -45,8 +46,8 @@ const outbox = new Map<ChatKey, Out[]>();
 /** per agent: the transcript messages that already settled an entry (one message, one entry) */
 const claimed = new Map<ChatKey, Set<string>>();
 const loadedOutbox = new Set<string>();
-/** entries being sent or checked right now */
-const inFlight = new Set<string>();
+/** a look at the transcript gives up after this (a read may wait 15 s on the machine for something new, twice) */
+const READ_MS = 45_000;
 let outId = 0;
 const newOutId = () => `out-${Date.now().toString(36)}-${++outId}`;
 
@@ -85,8 +86,13 @@ function claim(key: ChatKey, ids: string[]) {
 export function loadOutbox(profileId: string) {
   if (loadedOutbox.has(profileId)) return;
   loadedOutbox.add(profileId);
+  takeIn(profileId, readOutbox(profileId));
+}
+
+/** herdr-web: apart from loadOutbox, since what a closed tab left behind comes in the same way (outbox-file.ts). */
+function takeIn(profileId: string, chats: SavedOutbox) {
   const now = Date.now();
-  const saved = Object.entries(readOutbox(profileId));
+  const saved = Object.entries(chats);
   if (!saved.length) return;
   for (const [address, rows] of saved) {
     const list = revive(rows, now);
@@ -100,7 +106,8 @@ export function loadOutbox(profileId: string) {
   emit();
 }
 
-export const useOutbox = (key: ChatKey): Out[] => useSyncExternalStore(subscribe, () => outbox.get(key) ?? EMPTY, () => EMPTY);
+export const outboxOf = (key: ChatKey): Out[] => outbox.get(key) ?? EMPTY;
+export const useOutbox = (key: ChatKey): Out[] => useSyncExternalStore(subscribe, () => outboxOf(key), () => EMPTY);
 
 export function dropOut(key: ChatKey, id: string) {
   const list = outbox.get(key);
@@ -112,98 +119,139 @@ const working = (session: HerdrSession, address: string) => session.world.agents
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /**
- * Reads the transcript again and looks for this entry in it. Resolves the message's id when it is there,
- * false when a fresh read does not have it, "gone" when the entry left the outbox meanwhile (the chat on
- * screen settled it), null when the transcript could not be read.
+ * Reads the transcript again: true once a read that began after this call did not have the entry; false = it settled
+ * (reconcile) or was deleted meanwhile, null = the transcript could not be read.
  */
-async function landed(session: HerdrSession, key: ChatKey, id: string): Promise<string | false | "gone" | null> {
-  const { address } = splitKey(key);
+async function notThere(session: HerdrSession, key: ChatKey, id: string): Promise<boolean | null> {
   // a view of its own, watched while checking: it reads now and fast
-  const feed = session.chat(address);
+  const feed = session.chat(splitKey(key).address);
   feed.watch(true);
   try {
-    void session.refresh().catch(() => {});
     const began = Date.now();
-    let again = false;
-    for (;;) {
-      const out = findOut(key, id);
-      if (!out) return "gone";
-      const taken = claimed.get(key);
-      const m = feed.messages.find((x) => !taken?.has(x.id) && matches(out, x));
-      if (m) return m.id;
-      const waited = Date.now() - began;
-      if (waited >= 4_000 && !feed.loading && !feed.readError) return false;
-      if (waited >= 10_000) return null;
-      // a read that was already on its way when we asked may have started before the text landed
-      if (waited >= 1_500 && !again) {
-        again = true;
-        void session.refresh().catch(() => {});
-      }
+    for (let i = 0; Date.now() - began < READ_MS; i++) {
+      reconcile(key, feed.messages);
+      const list = outbox.get(key) ?? [];
+      const out = list.find((o) => o.id === id);
+      if (!out) return false;
+      // a second later: what just left the agent's queue is written by then
+      if (!feed.loading && feed.freshAt >= began + 1_000) return true;
+      // one that holds nobody gives way to a message written meanwhile
+      if (!connected(session) || (!holds(out, Date.now()) && list.some((o) => holds(o, Date.now())))) return null;
+      if (i % 12 === 0) void session.refresh().catch(() => {});
       await sleep(250);
     }
+    return null;
   } finally {
     feed.close();
   }
 }
 
-/**
- * Sends one entry of the outbox: checks the transcript first when it may already be there (out.check),
- * then pastes it. `via`: the chat's feed, when a menu was open as it was written (feed.choose).
- */
-async function push(session: HerdrSession, key: ChatKey, id: string, opts: { via?: ChatFeed; busy?: boolean } = {}) {
-  const first = findOut(key, id);
-  if (!first || inFlight.has(id)) return;
-  const { profileId, address } = splitKey(key);
-  if (!connected(session)) {
-    patchOut(key, id, { state: "waiting", checking: undefined });
-    watchSession(profileId, session);
-    return;
-  }
-  inFlight.add(id);
+/** Types one entry into its agent. False = it did not go (or is not known to): try or look again later. */
+async function deliver(session: HerdrSession, key: ChatKey, out: Out): Promise<boolean> {
+  const { address } = splitKey(key);
+  const feed = session.chat(address);
+  const again = !!out.lostAt;
+  // saved as "sending" before it goes: killed now, it comes back unsure. Sent again = still looked for from the first time
+  patchOut(key, out.id, { state: "sending", sentAt: again ? out.sentAt : Date.now(), after: again ? out.after : feed.messages.at(-1)?.id, error: undefined, asked: undefined, force: undefined, busy: undefined });
   try {
-    if (first.check) {
-      patchOut(key, id, { checking: true, error: undefined });
-      const there = await landed(session, key, id);
-      if (there === "gone") return;
-      if (there === null) return patchOut(key, id, { checking: undefined, error: "Could not read the chat to check. Try again." });
-      if (there) {
-        // it did arrive: the transcript's message takes its place
-        claim(key, [there]);
-        return dropOut(key, id);
-      }
-      // a busy agent writes a queued message to the transcript only when its turn ends: not there proves
-      // nothing yet. The person looks at the terminal; the next tap sends without asking the transcript.
-      if (first.state === "unsure" && working(session, address)) return patchOut(key, id, { checking: undefined, force: true, error: "The agent is busy: it may be queued. Check the terminal first." });
-      patchOut(key, id, { checking: undefined, check: undefined });
-    }
-    const out = findOut(key, id);
-    if (!out) return;
-    const busy = opts.busy ?? working(session, address);
+    // an agent in the middle of a turn takes it when the turn ends
+    const busy = out.busy ?? working(session, address);
     let joined = false;
-    // saved as "sending" before it goes: killed now, it comes back unsure
-    patchOut(key, id, { state: "sending", sentAt: Date.now(), error: undefined, force: undefined });
-    try {
-      if (opts.via && out.viaPrompt) await opts.via.choose(null, out.text);
-      else joined = (await session.send(address, out.text)) === true;
-      // an agent in the middle of a turn takes it when the turn ends
-      patchOut(key, id, { state: busy ? "queued" : "sent", ...(joined ? { joined: true } : {}) });
-    } catch (e) {
-      const f = failureOf(e);
-      // unsure: a second try must look at the transcript first
-      patchOut(key, id, { state: f.state, error: f.state === "failed" ? f.error : undefined, check: f.state === "unsure" || undefined });
-      if (f.state === "waiting") watchSession(profileId, session);
-    }
+    if (out.viaPrompt && feed.prompt) await feed.choose(null, out.text);
+    else joined = (await session.send(address, out.text)) === true;
+    patchOut(key, out.id, { state: busy ? "queued" : "sent", lostAt: undefined, ...(joined ? { joined } : {}) });
+    return true;
+  } catch (e) {
+    const { state, error } = failureOf(e);
+    // nothing was typed this time, but it went out once before: it is looked for again before the next try
+    if (state === "waiting") patchOut(key, out.id, again ? { state: "unsure" } : { state, error });
+    else if (state === "unsure") patchOut(key, out.id, { state, lostAt: Date.now(), ...((e as { joined?: boolean }).joined ? { joined: true } : {}) });
+    else patchOut(key, out.id, { state, error, lostAt: undefined });
+    return state === "failed";
   } finally {
-    inFlight.delete(id);
+    feed.close();
   }
 }
 
-// Waiting messages go out when their host is connected again, oldest first, if younger than 10 minutes.
-const watched = new Map<string, { session: HerdrSession; off: () => void }>();
-const flushing = new Set<string>();
+/** Looks for an unsure entry on the agent's screen, then in its transcript. False = not settled: look again later. */
+async function check(session: HerdrSession, key: ChatKey, out: Out, tries: number): Promise<boolean> {
+  const { address } = splitKey(key);
+  // what counts is when the look began: the safe wait (RESEND_AFTER_MS) must be over by then
+  const at = Date.now();
+  const screen = await session.look(address).catch(() => null);
+  const absent = await notThere(session, key, out.id);
+  if (absent === false) return true;
+  if (!screen || !absent) {
+    // cannot be read, and it is too old to go by itself anyway: no use in trying on
+    if (!connected(session) || holds(out, at) || tries < RETRY_MS.length) return false;
+    patchOut(key, out.id, { ask: true });
+    return true;
+  }
+  const feed = session.chat(address);
+  const { messages, available } = feed;
+  feed.close();
+  const list = outbox.get(key) ?? [];
+  switch (verdict(out, list, { ...screen, messages, available, claimed: claimed.get(key) ?? new Set(), working: working(session, address) }, at)) {
+    case "queued":
+      patchOut(key, out.id, { state: "queued", asked: undefined, lostAt: undefined });
+      return true;
+    case "send":
+      return deliver(session, key, out);
+    case "ask":
+      patchOut(key, out.id, { ask: true, ...(out.asked ? { asked: undefined, force: true, error: "It may be there: check the terminal first." } : {}) });
+      return true;
+    default:
+      return false;
+  }
+}
+
+// Each agent's outbox is worked through one entry at a time, in the order written (nextOut): sent, or looked for when it
+// may have arrived. What did not go is tried again on reconnect, when the app comes to the front, and after a while.
+const running = new Set<ChatKey>();
+const retries = new Map<ChatKey, { tries: number; timer?: ReturnType<typeof setTimeout> }>();
+const sessions = new Map<string, { session: HerdrSession; off: () => void }>();
+
+async function run(key: ChatKey) {
+  if (running.has(key)) return;
+  running.add(key);
+  const retry = retries.get(key) ?? { tries: 0 };
+  retries.set(key, retry);
+  clearTimeout(retry.timer);
+  try {
+    for (;;) {
+      const session = sessions.get(splitKey(key).profileId)?.session;
+      const out = nextOut(outbox.get(key) ?? [], Date.now());
+      if (!out) return void retries.delete(key);
+      // the reconnect goes on from here
+      if (!session || !connected(session)) {
+        if (out.state === "sending") patchOut(key, out.id, { state: "waiting" });
+        return;
+      }
+      const done = out.state === "unsure" ? await check(session, key, out, retry.tries) : await deliver(session, key, out);
+      if (done) retry.tries = 0;
+      else if (connected(session) && nextOut(outbox.get(key) ?? [], Date.now())?.id === out.id) {
+        const wait = RETRY_MS[Math.min(retry.tries++, RETRY_MS.length - 1)]!;
+        retry.timer = setTimeout(() => void run(key), wait);
+        return;
+      }
+    }
+  } finally {
+    running.delete(key);
+  }
+}
+
+/** What waits on this host goes now, what may have arrived is looked for now. */
+function runAll(profileId: string) {
+  for (const key of [...outbox.keys()])
+    if (splitKey(key).profileId === profileId) {
+      const retry = retries.get(key);
+      if (retry) retry.tries = 0;
+      void run(key);
+    }
+}
 
 function watchSession(profileId: string, session: HerdrSession) {
-  const had = watched.get(profileId);
+  const had = sessions.get(profileId);
   if (had?.session === session) return;
   had?.off();
   let was = session.state.kind;
@@ -211,76 +259,60 @@ function watchSession(profileId: string, session: HerdrSession) {
     const now = session.state.kind;
     if (now === was) return;
     was = now;
-    if (now === "connected") void flushOutbox(profileId, session);
-    else if (now === "closed" && watched.get(profileId)?.session === session) {
-      watched.get(profileId)?.off();
-      watched.delete(profileId);
+    if (now === "connected") runAll(profileId);
+    else if (now === "closed" && sessions.get(profileId)?.session === session) {
+      sessions.get(profileId)?.off();
+      sessions.delete(profileId);
     }
   });
-  watched.set(profileId, { session, off });
+  sessions.set(profileId, { session, off });
 }
 
-async function flushOutbox(profileId: string, session: HerdrSession) {
-  if (flushing.has(profileId)) return;
-  flushing.add(profileId);
-  const tried = new Set<string>();
-  try {
-    while (connected(session)) {
-      const now = Date.now();
-      let next: { key: ChatKey; out: Out } | null = null;
-      for (const [key, list] of outbox) {
-        if (splitKey(key).profileId !== profileId) continue;
-        for (const o of list) if (o.state === "waiting" && !stale(o, now) && !tried.has(o.id) && (!next || o.time < next.out.time)) next = { key, out: o };
-      }
-      if (!next) return;
-      tried.add(next.out.id);
-      await push(session, next.key, next.out.id);
-      // the link went again: the rest waits for the next reconnect
-      if (findOut(next.key, next.out.id)?.state === "waiting") return;
-    }
-  } finally {
-    flushing.delete(profileId);
-  }
-}
-
-/** A chat on screen: its host's outbox is read from the phone, and what waits goes out once connected. */
+/** The host is there, a chat is on screen, the tab came to the front: its outbox is read from the phone and worked on. */
 export function resumeOutbox(profileId: string, session: HerdrSession) {
   loadOutbox(profileId);
   watchSession(profileId, session);
-  if (connected(session)) void flushOutbox(profileId, session);
+  if (connected(session)) runAll(profileId);
+  // herdr-web: what closed tabs left behind is this tab's now
+  adoptOutboxes(profileId, (chats) => {
+    takeIn(profileId, chats);
+    if (connected(session)) runAll(profileId);
+  });
 }
+
+/** hc may still type a message of this agent into its box (input-sync keeps out of it). */
+export const boxInDoubt = (key: ChatKey) => !!outbox.get(key)?.some((o) => mayStillLand(o, Date.now()));
 
 /**
  * Sends a message: it is in the outbox (on screen and saved on the phone) at once. Not connected = it waits.
  * busy = the agent is working (it will queue; read from the world when not given). words = what was typed,
- * when attachment paths follow it.
+ * when attachment paths follow it. viaPrompt = a menu was open as it was written.
  */
-export function sendMessage(session: HerdrSession, feed: ChatFeed, key: ChatKey, text: string, opts: { busy?: boolean; viaPrompt?: boolean; words?: string } = {}) {
+export async function sendMessage(session: HerdrSession, key: ChatKey, text: string, opts: { busy?: boolean; viaPrompt?: boolean; words?: string } = {}) {
   const { profileId } = splitKey(key);
   loadOutbox(profileId);
   watchSession(profileId, session);
   const now = Date.now();
   const list = outbox.get(key) ?? [];
-  // older ones still waiting go first: the agent gets them in the order they were written
-  const behind = list.some((o) => o.state === "waiting" && !stale(o, now));
-  const out: Out = { id: newOutId(), text, words: opts.words, time: now, state: connected(session) && !behind ? "sending" : "waiting", viaPrompt: opts.viaPrompt || undefined };
-  setOutList(key, [...list, out]);
+  // the agent gets them in the order they were written
+  const behind = list.some((o) => holds(o, now));
+  setOutList(key, [...list, { id: newOutId(), text, words: opts.words, time: now, state: connected(session) && !behind ? "sending" : "waiting", viaPrompt: opts.viaPrompt || undefined, busy: opts.busy }]);
   remember(key, text);
-  if (out.state === "waiting") return connected(session) ? flushOutbox(profileId, session) : Promise.resolve();
-  return push(session, key, out.id, { via: feed, busy: opts.busy });
+  await run(key);
 }
 
 /**
  * Retry (failed), Send again (unsure), Send now (waiting for longer than 10 minutes). One that may have
- * arrived is looked for in the transcript first and only sent when it is not there.
+ * arrived is looked for first and only sent when it is not there.
  */
-export function retryOut(session: HerdrSession, key: ChatKey, id: string) {
+export async function retryOut(session: HerdrSession, key: ChatKey, id: string) {
   const out = findOut(key, id);
-  if (!out || inFlight.has(id) || out.state === "sending") return;
-  const check = (out.state === "failed" || out.state === "unsure" || !!out.check) && !out.force;
+  if (!out || holds(out, Date.now())) return;
+  watchSession(splitKey(key).profileId, session);
   // asked for now: a new 10 minutes if it has to wait for the connection
-  patchOut(key, id, { check: check || undefined, error: undefined, time: Date.now() });
-  return push(session, key, id);
+  const next: Partial<Out> = out.state === "waiting" || out.force ? { state: "waiting", lostAt: undefined, force: undefined } : { state: "unsure", asked: true };
+  patchOut(key, id, { ...next, ask: undefined, error: undefined, time: Date.now() });
+  await run(key);
 }
 
 /** Drops outbox entries the transcript now has: a user message with the same full text, written after it went out. */

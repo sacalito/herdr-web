@@ -1,4 +1,4 @@
-// Copied verbatim from herdr-app src/core/hc.ts at 5772389 (herdr-web: minimal edits marked `// herdr-web:`).
+// Copied verbatim from herdr-app src/core/hc.ts at the 2026-12-22 send-now change (herdr-web: minimal edits marked `// herdr-web:`).
 // One herdr-core connection (`hc connect` on the host) over a ByteTransport.
 // Port of herdr-web server/hc/connection.ts, with the process replaced by a byte pipe.
 //
@@ -15,6 +15,8 @@ export const GENERATION = 1;
 const HEADER = 9;
 const MAX_PAYLOAD = 16 * 1024 * 1024;
 export const TIMEOUT_MS = 15_000;
+/** terminal.send: hc waits for a person's draft (up to 60 s) and ~3 s of quiet before it types; a silent link is checked after 5 s */
+export const SUBMIT = { timeoutMs: 120_000, suspectMs: 5_000 };
 /** junk the login may print before hc's hello answer (a chatty shell rc) */
 const MAX_PREAMBLE = 64 * 1024;
 
@@ -26,6 +28,19 @@ export class HcError extends Error {
     message: string,
   ) {
     super(message);
+  }
+}
+
+/**
+ * Everything done before a message is typed runs in here: the link failing then means nothing of it went out
+ * ("unsent": it waits and goes by itself), never "it may have arrived". What hc itself refuses stays as it is.
+ */
+export async function unsent<T>(before: Promise<T>): Promise<T> {
+  try {
+    return await before;
+  } catch (e) {
+    if (e instanceof HcError && (e.kind === "timeout" || e.kind === "closed")) throw new HcError("unsent", e.message);
+    throw e;
   }
 }
 
@@ -178,11 +193,16 @@ export class HcClient {
     return !this.dead;
   }
 
-  /** One JSON-RPC call on channel 0. */
-  async call<T = any>(method: string, params: Record<string, unknown> = {}, opts: { timeoutMs?: number; handlers?: ChannelHandlers } = {}): Promise<T> {
+  /**
+   * One JSON-RPC call on channel 0. `suspectMs`: no answer yet and nothing at all received for this long = the link is
+   * suspect now (onSuspect), not only when the call times out.
+   */
+  async call<T = any>(method: string, params: Record<string, unknown> = {}, opts: { timeoutMs?: number; suspectMs?: number; handlers?: ChannelHandlers } = {}): Promise<T> {
     await this.ready;
     if (this.dead) throw new HcError("closed", "hc connection is closed");
     const id = this.nextId++;
+    const { suspectMs } = opts;
+    const watch = suspectMs ? setInterval(() => Date.now() - this.lastRx >= suspectMs && this.onSuspect?.(method), suspectMs) : undefined;
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
@@ -192,7 +212,7 @@ export class HcClient {
       }, opts.timeoutMs ?? TIMEOUT_MS);
       this.pending.set(id, { resolve, reject, timer, handlers: opts.handlers, method });
       this.send(frame(0, FRAME.DATA, JSON.stringify({ jsonrpc: "2.0", id, method, params })));
-    });
+    }).finally(() => clearInterval(watch));
   }
 
   /** A streaming call (`terminal.attach`, `events.subscribe`): its answer names a channel. */
